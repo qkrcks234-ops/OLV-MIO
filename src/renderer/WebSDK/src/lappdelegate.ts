@@ -28,6 +28,8 @@ export let frameBuffer: WebGLFramebuffer | null = null;
  * 
  */
 export class LAppDelegate {
+  private animationFrame: number | null = null;
+
   /**
    * クラスのインスタンス（シングルトン）を返す。
    * インスタンスが生成されていない場合は内部でインスタンスを生成する。
@@ -148,6 +150,10 @@ export class LAppDelegate {
    * 解放する。
    */
   public release(): void {
+    if (this.animationFrame !== null) {
+      cancelAnimationFrame(this.animationFrame);
+      this.animationFrame = null;
+    }
     this._textureManager!.release();
     this._textureManager = null;
 
@@ -159,6 +165,7 @@ export class LAppDelegate {
 
     // Cubism SDKの解放
     CubismFramework.dispose();
+    frameBuffer = null;
   }
 
   /**
@@ -166,6 +173,8 @@ export class LAppDelegate {
    * 执行处理。
    */
   public run(): void {
+    if (this.animationFrame !== null) return;
+
     // メインループ
     // 主循环
     const loop = (): void => {
@@ -179,7 +188,7 @@ export class LAppDelegate {
       if (LAppDefine.ENABLE_LIMITED_FRAME_RATE) {
         LAppPal.updateTime(false);
         if (LAppPal.getDeltaTime() < 1 / LAppDefine.LIMITED_FRAME_RATE) {
-          requestAnimationFrame(loop);
+          this.animationFrame = requestAnimationFrame(loop);
           return;
         }
       }
@@ -215,7 +224,7 @@ export class LAppDelegate {
 
       // ループのために再帰呼び出し
       // 递归调用以进行循环
-      requestAnimationFrame(loop);
+      this.animationFrame = requestAnimationFrame(loop);
     };
     loop();
   }

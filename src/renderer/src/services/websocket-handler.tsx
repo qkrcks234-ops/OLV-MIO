@@ -21,6 +21,7 @@ import { useLocalStorage } from '@/hooks/utils/use-local-storage';
 import { useGroup } from '@/context/group-context';
 import { useInterrupt } from '@/hooks/utils/use-interrupt';
 import { useBrowser } from '@/context/browser-context';
+import { applyAppearanceCommands } from '@cubismsdksamples/lappappearancestudio';
 
 function WebSocketHandler({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
@@ -38,6 +39,7 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
   const { setSelfUid, setGroupMembers, setIsOwner } = useGroup();
   const { startMic, stopMic, autoStartMicOnConvEnd } = useVAD();
   const autoStartMicOnConvEndRef = useRef(autoStartMicOnConvEnd);
+  const appearanceModelUrl = useRef<string>();
   const { interrupt } = useInterrupt();
   const { setBrowserViewData } = useBrowser();
 
@@ -119,8 +121,13 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
           // eslint-disable-next-line no-param-reassign
           message.model_info.url = modelUrl;
         }
+        appearanceModelUrl.current = message.model_info?.url;
+        wsService.setAppearanceModelUrl(appearanceModelUrl.current);
 
         setAiState('idle');
+        break;
+      case 'appearance':
+        applyAppearanceCommands(message.actions?.appearance, appearanceModelUrl.current);
         break;
       case 'full-text':
         if (message.text) {
@@ -280,6 +287,9 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
             name: message.name,
             status: message.status as ('running' | 'completed' | 'error'),
             content: message.content || '',
+            sources: message.tool_name === 'mio_web__search' && Array.isArray(message.sources)
+              ? message.sources.slice(0, 5)
+              : undefined,
             timestamp: message.timestamp || new Date().toISOString(),
           });
         } else {

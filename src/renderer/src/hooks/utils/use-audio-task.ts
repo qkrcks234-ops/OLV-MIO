@@ -12,10 +12,7 @@ import { toaster } from '@/components/ui/toaster';
 import { useWebSocket } from '@/context/websocket-context';
 import { DisplayText } from '@/services/websocket-service';
 import { useLive2DExpression } from '@/hooks/canvas/use-live2d-expression';
-import * as LAppDefine from '../../../WebSDK/src/lappdefine';
-
-// Simple type alias for Live2D model
-type Live2DModel = any;
+import * as LAppDefine from '@cubismsdksamples/lappdefine';
 
 interface AudioTaskOptions {
   audioBase64: string
@@ -103,31 +100,13 @@ export const useAudioTask = () => {
       if (audioBase64) {
         const audioDataUrl = `data:audio/wav;base64,${audioBase64}`;
 
-        // Get Live2D manager and model
-        const live2dManager = (window as any).getLive2DManager?.();
-        if (!live2dManager) {
-          console.error('Live2D manager not found');
-          resolve();
-          return;
-        }
-
-        const model = live2dManager.getModel(0);
-        if (!model) {
-          console.error('Live2D model not found at index 0');
-          resolve();
-          return;
-        }
-        console.log('Found model for audio playback');
-
-        if (!model._wavFileHandler) {
-          console.warn('Model does not have _wavFileHandler for lip sync');
-        } else {
-          console.log('Model has _wavFileHandler available');
-        }
+        // Audio remains playable if Live2D failed to load.
+        const candidate = (window as any).getLive2DManager?.()?.getModel(0);
+        const model = candidate?.getModel() ? candidate : null;
 
         // Set expression if available
         const lappAdapter = (window as any).getLAppAdapter?.();
-        if (lappAdapter && expressions?.[0] !== undefined) {
+        if (model && lappAdapter && expressions?.[0] !== undefined) {
           setExpression(
             expressions[0],
             lappAdapter,
@@ -136,14 +115,12 @@ export const useAudioTask = () => {
         }
 
         // Start talk motion
-        if (LAppDefine && LAppDefine.PriorityNormal) {
+        if (model && LAppDefine.PriorityNormal) {
           console.log("Starting random 'Talk' motion");
           model.startRandomMotion(
             "Talk",
             LAppDefine.PriorityNormal,
           );
-        } else {
-          console.warn("LAppDefine.PriorityNormal not found - cannot start talk motion");
         }
 
         // Setup audio element
@@ -179,7 +156,7 @@ export const useAudioTask = () => {
           });
 
           // Setup lip sync
-          if (model._wavFileHandler) {
+          if (model?._wavFileHandler) {
             if (!model._wavFileHandler._initialized) {
               console.log('Applying enhanced lip sync');
               model._wavFileHandler._initialized = true;

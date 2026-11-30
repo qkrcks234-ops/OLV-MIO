@@ -3,8 +3,8 @@
 /* eslint-disable no-underscore-dangle */
 import { useEffect, useCallback, RefObject, useRef } from 'react';
 import { ModelInfo } from '@/context/live2d-config-context';
-import { LAppDelegate } from '../../../WebSDK/src/lappdelegate';
-import { LAppLive2DManager } from '../../../WebSDK/src/lapplive2dmanager';
+import { LAppDelegate } from '@cubismsdksamples/lappdelegate';
+import { LAppLive2DManager } from '@cubismsdksamples/lapplive2dmanager';
 import { useMode } from '@/context/mode-context';
 
 // Constants for model scaling behavior

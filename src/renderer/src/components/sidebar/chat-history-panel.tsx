@@ -5,7 +5,6 @@
 /* eslint-disable import/order */
 /* eslint-disable import/no-extraneous-dependencies */
 /* eslint-disable react/require-default-props */
-import React, { useEffect } from 'react';
 import { Box, Spinner, Flex, Text, Icon } from '@chakra-ui/react';
 import { sidebarStyles, chatPanelStyles } from './sidebar-styles';
 import { MainContainer, ChatContainer, MessageList as ChatMessageList, Message as ChatMessage, Avatar as ChatAvatar } from '@chatscope/chat-ui-kit-react';
@@ -16,6 +15,20 @@ import { useConfig } from '@/context/character-config-context';
 import { useWebSocket } from '@/context/websocket-context';
 import { FaTools, FaCheck, FaTimes } from 'react-icons/fa';
 import { useTranslation } from 'react-i18next';
+import type { WebSource } from '@/services/websocket-service';
+
+function canLinkSource(source: WebSource): boolean {
+  if (!source || !Number.isInteger(source.id) || typeof source.title !== 'string'
+    || typeof source.url !== 'string' || source.url.length > 1500
+    || /[\s<>"\\]/.test(source.url)) return false;
+  try {
+    const url = new URL(source.url);
+    return ['http:', 'https:'].includes(url.protocol)
+      && !url.username && !url.password && url.hostname === source.domain;
+  } catch {
+    return false;
+  }
+}
 
 // Main component
 function ChatHistoryPanel(): JSX.Element {
@@ -57,9 +70,8 @@ function ChatHistoryPanel(): JSX.Element {
                 // Check if it's a tool call message
                 if (msg.type === 'tool_call_status') {
                   return (
-                    // Render Tool Call Indicator using msg properties
+                    <Box key={msg.id}>
                     <Flex
-                      key={msg.id} // Use tool_id as key
                       {...sidebarStyles.toolCallIndicator.container}
                       alignItems="center"
                     >
@@ -68,8 +80,8 @@ function ChatHistoryPanel(): JSX.Element {
                         {...sidebarStyles.toolCallIndicator.icon}
                       />
                       <Text {...sidebarStyles.toolCallIndicator.text}>
-                        {/* {msg.tool_name}: {msg.status === 'running' ? 'Running...' : msg.content} */}
-                        {msg.status === "running" ? `${msg.name} is using tool ${msg.tool_name}` : `${msg.name} used tool ${msg.tool_name}`}
+                        {msg.tool_name === 'mio_web__search' || msg.tool_name?.startsWith('mio_files__') ? msg.content
+                          : msg.status === "running" ? `${msg.name} is using tool ${msg.tool_name}` : `${msg.name} used tool ${msg.tool_name}`}
                       </Text>
                       {/* Show spinner if running, checkmark if completed, maybe error icon? */}
                       {msg.status === "running" && (
@@ -93,6 +105,19 @@ function ChatHistoryPanel(): JSX.Element {
                         />
                       )}
                     </Flex>
+                    {msg.tool_name === 'mio_web__search' && msg.sources?.filter(canLinkSource).map((source) => (
+                      <Box key={source.id} px="3" py="1" fontSize="sm" color="whiteAlpha.900" overflowWrap="anywhere">
+                        <a href={source.url} target="_blank" rel="noopener noreferrer">
+                          [{source.id}] <u>{source.title}</u>
+                        </a>
+                        <Text as="span" ml="2" color="whiteAlpha.700">
+                          {source.domain}
+                          {source.published && ` · 게시 ${source.published}`}
+                          {source.updated && ` · 갱신 ${source.updated}`}
+                        </Text>
+                      </Box>
+                    ))}
+                    </Box>
                   );
                 } 
                 // Render Standard Chat Message (human or ai text)

@@ -44,6 +44,7 @@ import { LAppPal } from "./lapppal";
 import { TextureInfo } from "./lapptexturemanager";
 import { LAppWavFileHandler } from "./lappwavfilehandler";
 import { CubismMoc } from "@framework/model/cubismmoc";
+import { startAppearanceModel, type AppearanceModel } from "./lappappearancestudio";
 
 enum LoadStep {
   LoadAssets,
@@ -76,6 +77,8 @@ enum LoadStep {
  * モデル生成、機能コンポーネント生成、更新処理とレンダリングの呼び出しを行う。
  */
 export class LAppModel extends CubismUserModel {
+  private appearance?: AppearanceModel;
+
   /**
    * model3.jsonが置かれたディレクトリとファイルパスからモデルを生成する
    * @param dir
@@ -83,9 +86,14 @@ export class LAppModel extends CubismUserModel {
    */
   public loadAssets(dir: string, fileName: string): void {
     this._modelHomeDir = dir;
+    const appearance = startAppearanceModel(`${dir}${fileName}`);
+    this.appearance = appearance;
 
     fetch(`${this._modelHomeDir}${fileName}`)
-      .then((response) => response.arrayBuffer())
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.arrayBuffer();
+      })
       .then((arrayBuffer) => {
         const setting: ICubismModelSetting = new CubismModelSettingJson(
           arrayBuffer,
@@ -99,6 +107,7 @@ export class LAppModel extends CubismUserModel {
         this.setupModel(setting);
       })
       .catch((error) => {
+        appearance?.fail(`${fileName}: ${error}`);
         // model3.json読み込みでエラーが発生した時点で描画は不可能なので、setupせずエラーをcatchして何もしない
         CubismLogError(`Failed to load file ${this._modelHomeDir}${fileName}`);
       });
@@ -126,25 +135,25 @@ export class LAppModel extends CubismUserModel {
 
       fetch(`${this._modelHomeDir}${modelFileName}`)
         .then((response) => {
-          if (response.ok) {
-            return response.arrayBuffer();
-          } else if (response.status >= 400) {
-            CubismLogError(
-              `Failed to load file ${this._modelHomeDir}${modelFileName}`
-            );
-            return new ArrayBuffer(0);
-          }
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.arrayBuffer();
         })
         .then((arrayBuffer) => {
           this.loadModel(arrayBuffer, this._mocConsistency, LAppDefine.CurrentKScale);
+          if (!this.getModel()) throw new Error("Cubism model creation failed");
           this._state = LoadStep.LoadExpression;
 
           // callback
           loadCubismExpression();
+        })
+        .catch((error) => {
+          this.appearance?.fail(`${modelFileName}: ${error}`);
+          CubismLogError(`Failed to load file ${this._modelHomeDir}${modelFileName}`);
         });
 
       this._state = LoadStep.WaitLoadModel;
     } else {
+      this.appearance?.fail("Model data does not exist.");
       LAppPal.printMessage("Model data does not exist.");
     }
 
@@ -171,6 +180,7 @@ export class LAppModel extends CubismUserModel {
               }
             })
             .then((arrayBuffer) => {
+              this.appearance?.registerExpression(expressionName, arrayBuffer, this._model);
               const motion: ACubismMotion = this.loadExpression(
                 arrayBuffer,
                 arrayBuffer.byteLength,
@@ -194,6 +204,10 @@ export class LAppModel extends CubismUserModel {
                 // callback
                 loadCubismPhysics();
               }
+            })
+            .catch((error) => {
+              this.appearance?.fail(`${expressionName}: ${error}`);
+              CubismLogError(`Failed to load expression ${this._modelHomeDir}${expressionFileName}`);
             });
         }
         this._state = LoadStep.WaitLoadExpression;
@@ -514,6 +528,7 @@ export class LAppModel extends CubismUserModel {
           if (this._textureCount >= textureCount) {
             // ロード完了
             this._state = LoadStep.CompleteSetup;
+            this.appearance?.ready();
           }
         };
 
@@ -579,7 +594,9 @@ export class LAppModel extends CubismUserModel {
     }
 
     if (this._expressionManager != null) {
+      this.appearance?.beforeEmotion(this._model);
       this._expressionManager.updateMotion(this._model, deltaTimeSeconds); // 表情でパラメータ更新（相対変化）
+      this.appearance?.afterEmotion(this._model);
     }
 
     // ドラッグによる変化
@@ -634,7 +651,11 @@ export class LAppModel extends CubismUserModel {
       this._pose.updateParameters(this._model, deltaTimeSeconds);
     }
 
+    // Apply to this frame's final pose. Shared parameters use the EXP3 blend
+    // against the current value. The saved motion baseline excludes appearance.
+    this.appearance?.apply(this._model);
     this._model.update();
+    this.appearance?.confirmFrame();
   }
 
   /**

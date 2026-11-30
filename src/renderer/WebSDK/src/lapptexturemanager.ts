@@ -78,6 +78,8 @@ export class LAppTextureManager {
     img.addEventListener(
       "load",
       (): void => {
+        if (!this._textures) return;
+
         // テクスチャオブジェクトの作成
         const tex: WebGLTexture = gl.createTexture();
 

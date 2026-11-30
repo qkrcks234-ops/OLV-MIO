@@ -6,16 +6,15 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["src/renderer/src/*"],
-      "@framework/*": ["src/renderer/WebSDK/Framework/src/*"],
-      "@cubismsdksamples/*": ["src/renderer/WebSDK/src/*"],
+      "@framework/*": [".typecheck/websdk/Framework/src/*"],
+      "@cubismsdksamples/*": [".typecheck/websdk/src/*"],
       "@motionsyncframework/*": ["src/renderer/WebSDK/src/Framework/src/*"],
       "@motionsync/*": ["src/renderer/MotionSync/motionsync/*"]
     }
   },
   "include": [
-    "src/renderer/**/*.ts",
-    "src/renderer/**/*.tsx",
-    "src/renderer/**/*.d.ts",
-    "src/renderer/WebSDK/src/**/*"
+    "src/renderer/src/**/*.ts",
+    "src/renderer/src/**/*.tsx",
+    "src/renderer/WebSDK/Core/*.d.ts"
   ]
 }

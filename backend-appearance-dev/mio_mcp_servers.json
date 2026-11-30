@@ -1,0 +1,36 @@
+{
+  "mcp_servers": {
+    "mio_web": {
+      "command": "$python",
+      "args": ["-B", "dev_mcp_tavily.py"],
+      "cwd": ".",
+      "connect_timeout": 10,
+      "timeout": 18,
+      "allowed_tools": ["search"]
+    },
+    "mio_test": {
+      "command": "$python",
+      "args": ["-B", "dev_mcp_status.py", "mio-test"],
+      "cwd": ".",
+      "connect_timeout": 10,
+      "timeout": 3,
+      "allowed_tools": ["get_test_status"]
+    },
+    "mio_files": {
+      "command": "$python",
+      "args": ["-B", "dev_mcp_files.py", "--roots", "mio_file_roots.json"],
+      "cwd": ".",
+      "connect_timeout": 10,
+      "timeout": 12,
+      "allowed_tools": ["search_files", "list_files", "read_file"]
+    },
+    "mio_test_secondary": {
+      "command": "$python",
+      "args": ["-B", "dev_mcp_status.py", "mio-test-secondary"],
+      "cwd": ".",
+      "connect_timeout": 10,
+      "timeout": 3,
+      "allowed_tools": ["get_test_status"]
+    }
+  }
+}

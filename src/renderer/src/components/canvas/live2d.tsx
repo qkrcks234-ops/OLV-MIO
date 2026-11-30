@@ -12,6 +12,8 @@ import { useAiState, AiStateEnum } from "@/context/ai-state-context";
 import { useLive2DExpression } from "@/hooks/canvas/use-live2d-expression";
 import { useForceIgnoreMouse } from "@/hooks/utils/use-force-ignore-mouse";
 import { useMode } from "@/context/mode-context";
+import { appearanceDebugEnabled } from "@cubismsdksamples/lappappearancestudio";
+import { AppearanceStudio } from "./appearance-studio";
 
 interface Live2DProps {
   showSidebar?: boolean;
@@ -120,6 +122,7 @@ export const Live2D = memo(
             cursor: isDragging ? "grabbing" : "default",
           }}
         />
+        {appearanceDebugEnabled && !isPet && <AppearanceStudio modelUrl={modelInfo?.url} />}
       </div>
     );
   },

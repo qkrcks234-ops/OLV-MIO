@@ -1,0 +1,2 @@
+# Optional PDF extraction for a dedicated development environment.
+pypdf==6.21.4

@@ -6,6 +6,8 @@ import { ModelInfo } from '@/context/live2d-config-context';
 import { HistoryInfo } from '@/context/websocket-context';
 import { ConfigFile } from '@/context/character-config-context';
 import { toaster } from '@/components/ui/toaster';
+import { AppearanceConversation } from './appearance-conversation';
+import { applyAppearanceAction, getRenderedAppearanceIds } from '@cubismsdksamples/lappappearancestudio';
 
 export interface DisplayText {
   text: string;
@@ -40,10 +42,22 @@ export interface Message {
   tool_id?: string; // Specific to tool calls
   tool_name?: string; // Specific to tool calls
   status?: 'running' | 'completed' | 'error'; // Specific to tool calls
+  sources?: WebSource[];
+}
+
+export interface WebSource {
+  id: number;
+  title: string;
+  url: string;
+  domain: string;
+  score?: number;
+  published?: string;
+  updated?: string;
 }
 
 export interface Actions {
   expressions?: string[] | number [];
+  appearance?: string[];
   pictures?: string[];
   sounds?: string[];
 }
@@ -76,6 +90,7 @@ export interface MessageEvent {
   is_owner?: boolean;
   client_uid?: string;
   forwarded?: boolean;
+  appearance_request_id?: string;
   display_text?: DisplayText;
   live2d_model?: string;
   browser_view?: {
@@ -92,6 +107,7 @@ export interface MessageEvent {
     wsUrl: string;
     sessionId?: string;
   };
+  sources?: WebSource[];
 }
 
 // Get translation function for error messages
@@ -109,6 +125,9 @@ class WebSocketService {
   private static instance: WebSocketService;
 
   private ws: WebSocket | null = null;
+
+  private appearance = new AppearanceConversation();
+  private appearanceModelUrl?: string;
 
   private messageSubject = new Subject<MessageEvent>();
 
@@ -145,20 +164,39 @@ class WebSocketService {
     }
 
     try {
-      this.ws = new WebSocket(url);
+      this.appearance.resetConnection();
+      const socket = new WebSocket(url);
+      this.ws = socket;
       this.currentState = 'CONNECTING';
       this.stateSubject.next('CONNECTING');
 
-      this.ws.onopen = () => {
+      socket.onopen = () => {
+        if (this.ws !== socket) return;
         this.currentState = 'OPEN';
         this.stateSubject.next('OPEN');
         this.initializeConnection();
       };
 
-      this.ws.onmessage = (event) => {
+      socket.onmessage = (event) => {
+        if (this.ws !== socket) return;
         try {
           const message = JSON.parse(event.data);
-          this.messageSubject.next(message);
+          if (message.type === 'appearance' && 'action_id' in message) {
+            void this.appearance.receiveAction(
+              message,
+              (action, model, isCurrent) => applyAppearanceAction(
+                action, model, this.appearanceModelUrl, () => isCurrent()
+                  && this.ws === socket && socket.readyState === WebSocket.OPEN,
+              ),
+              getRenderedAppearanceIds,
+            ).then((result) => {
+              if (result && this.ws === socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify(result));
+              }
+            }).catch((error: unknown) => console.warn('Could not send appearance result', error));
+            return;
+          }
+          if (this.appearance.accept(message)) this.messageSubject.next(message);
         } catch (error) {
           console.error('Failed to parse WebSocket message:', error);
           toaster.create({
@@ -169,12 +207,16 @@ class WebSocketService {
         }
       };
 
-      this.ws.onclose = () => {
+      socket.onclose = () => {
+        if (this.ws !== socket) return;
+        this.appearance.resetConnection();
         this.currentState = 'CLOSED';
         this.stateSubject.next('CLOSED');
       };
 
-      this.ws.onerror = () => {
+      socket.onerror = () => {
+        if (this.ws !== socket) return;
+        this.appearance.resetConnection();
         this.currentState = 'CLOSED';
         this.stateSubject.next('CLOSED');
       };
@@ -187,7 +229,7 @@ class WebSocketService {
 
   sendMessage(message: object) {
     if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message));
+      this.ws.send(JSON.stringify(this.appearance.outgoing(message)));
     } else {
       console.warn('WebSocket is not open. Unable to send message:', message);
       toaster.create({
@@ -202,6 +244,10 @@ class WebSocketService {
     return this.messageSubject.subscribe(callback);
   }
 
+  setAppearanceModelUrl(url?: string): void {
+    this.appearanceModelUrl = url;
+  }
+
   onStateChange(callback: (state: 'CONNECTING' | 'OPEN' | 'CLOSING' | 'CLOSED') => void) {
     return this.stateSubject.subscribe(callback);
   }
@@ -209,6 +255,7 @@ class WebSocketService {
   disconnect() {
     this.ws?.close();
     this.ws = null;
+    this.appearance.resetConnection();
   }
 
   getCurrentState() {

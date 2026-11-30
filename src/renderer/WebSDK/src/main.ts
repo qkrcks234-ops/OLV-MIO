@@ -9,7 +9,7 @@
 
 import { LAppDelegate } from "./lappdelegate";
 import * as LAppDefine from "./lappdefine";
-import { LAppGlManager } from "./lappglmanager";
+import { canvas, LAppGlManager } from "./lappglmanager";
 import { LAppLive2DManager } from "./lapplive2dmanager";
 
 /**
@@ -22,11 +22,15 @@ export function initializeLive2D(): void {
   );
   console.log("Model directories:", LAppDefine.ModelDir);
 
-  // Clean up any existing instances first
-  if (LAppDelegate.getInstance()) {
-    // Release existing model resources
-    LAppLive2DManager.releaseInstance();
+  const nextCanvas = document.getElementById("canvas");
+  if (!nextCanvas) return;
+
+  if (canvas && canvas !== nextCanvas) {
+    // Textures, shaders and the view are tied to the previous WebGL context.
+    LAppDelegate.releaseInstance();
+    LAppGlManager.releaseInstance();
   }
+  LAppLive2DManager.releaseInstance();
 
   if (
     !LAppGlManager.getInstance() ||

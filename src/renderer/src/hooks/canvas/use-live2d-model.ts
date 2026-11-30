@@ -6,8 +6,8 @@
 // @ts-nocheck
 import { useEffect, useRef, useCallback, useState, RefObject } from "react";
 import { ModelInfo } from "@/context/live2d-config-context";
-import { updateModelConfig } from '../../../WebSDK/src/lappdefine';
-import { LAppDelegate } from '../../../WebSDK/src/lappdelegate';
+import { updateModelConfig } from '@cubismsdksamples/lappdefine';
+import { LAppDelegate } from '@cubismsdksamples/lappdelegate';
 import { initializeLive2D } from '@cubismsdksamples/main';
 import { useMode } from '@/context/mode-context';
 
@@ -99,7 +99,6 @@ export const useLive2DModel = ({
   const dragStartPos = useRef<Position>({ x: 0, y: 0 }); // Screen coordinates at drag start
   const modelStartPos = useRef<Position>({ x: 0, y: 0 }); // Model coordinates at drag start
   const modelPositionRef = useRef<Position>({ x: 0, y: 0 });
-  const prevModelUrlRef = useRef<string | null>(null);
   const isHoveringModelRef = useRef(false);
   const electronApi = (window as any).electron;
 
@@ -111,33 +110,16 @@ export const useLive2DModel = ({
 
   useEffect(() => {
     const currentUrl = modelInfo?.url;
-    const sdkScale = (window as any).LAppDefine?.CurrentKScale;
-    const modelScale = modelInfo?.kScale !== undefined ? Number(modelInfo.kScale) : undefined;
+    if (!currentUrl) return undefined;
 
-    const needsUpdate = currentUrl &&
-                        (currentUrl !== prevModelUrlRef.current ||
-                         (sdkScale !== undefined && modelScale !== undefined && sdkScale !== modelScale));
+    const { baseUrl, modelDir, modelFileName } = parseModelUrl(currentUrl);
+    if (!baseUrl || !modelDir) return undefined;
 
-    if (needsUpdate) {
-      prevModelUrlRef.current = currentUrl;
-
-      try {
-        const { baseUrl, modelDir, modelFileName } = parseModelUrl(currentUrl);
-
-        if (baseUrl && modelDir) {
-          updateModelConfig(baseUrl, modelDir, modelFileName, Number(modelInfo.kScale));
-
-          setTimeout(() => {
-            if ((window as any).LAppLive2DManager?.releaseInstance) {
-              (window as any).LAppLive2DManager.releaseInstance();
-            }
-            initializeLive2D();
-          }, 500);
-        }
-      } catch (error) {
-        console.error('Error processing model URL:', error);
-      }
-    }
+    const timer = setTimeout(() => {
+      updateModelConfig(baseUrl, modelDir, modelFileName, Number(modelInfo.kScale));
+      initializeLive2D();
+    }, 500);
+    return () => clearTimeout(timer);
   }, [modelInfo?.url, modelInfo?.kScale]);
 
   const getModelPosition = useCallback(() => {

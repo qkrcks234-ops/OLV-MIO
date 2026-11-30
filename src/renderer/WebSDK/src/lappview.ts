@@ -93,7 +93,7 @@ export class LAppView {
     // this._gear.release();
     // this._gear = null;
 
-    this._back.release();
+    this._back?.release();
     this._back = null;
 
     gl.deleteProgram(this._programId);

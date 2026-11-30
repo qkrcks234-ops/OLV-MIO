@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "useDefineForClassFields": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "skipLibCheck": true,
+    "strict": true,
+    // The bundled SDK predates the application's null/initialization checks.
+    "strictNullChecks": false,
+    "strictPropertyInitialization": false,
+    "strictFunctionTypes": false,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "noFallthroughCasesInSwitch": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    // Emit the boundary even with SDK diagnostics; the runner still fails.
+    "noEmitOnError": false,
+    "rootDir": "src/renderer/WebSDK",
+    "outDir": ".typecheck/websdk",
+    "baseUrl": ".",
+    "paths": {
+      "@framework/*": ["src/renderer/WebSDK/Framework/src/*"],
+      "@cubismsdksamples/*": ["src/renderer/WebSDK/src/*"]
+    }
+  },
+  "include": ["src/renderer/WebSDK/**/*.ts"]
+}

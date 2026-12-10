@@ -1,0 +1,6 @@
+/config.json
+/logs/
+*.log
+*.bak
+*.exe
+*.obj

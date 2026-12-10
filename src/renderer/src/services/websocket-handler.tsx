@@ -3,7 +3,7 @@
 // eslint-disable-next-line object-curly-newline
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { wsService, MessageEvent } from '@/services/websocket-service';
+import { wsService, MessageEvent, type LlmModelStatus } from '@/services/websocket-service';
 import {
   WebSocketContext, HistoryInfo, defaultWsUrl, defaultBaseUrl,
 } from '@/context/websocket-context';
@@ -21,11 +21,11 @@ import { useLocalStorage } from '@/hooks/utils/use-local-storage';
 import { useGroup } from '@/context/group-context';
 import { useInterrupt } from '@/hooks/utils/use-interrupt';
 import { useBrowser } from '@/context/browser-context';
-import { applyAppearanceCommands } from '@cubismsdksamples/lappappearancestudio';
 
 function WebSocketHandler({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const [wsState, setWsState] = useState<string>('CLOSED');
+  const [llmModels, setLlmModels] = useState<LlmModelStatus>();
   const [wsUrl, setWsUrl] = useLocalStorage<string>('wsUrl', defaultWsUrl);
   const [baseUrl, setBaseUrl] = useLocalStorage<string>('baseUrl', defaultBaseUrl);
   const { aiState, setAiState, backendSynthComplete, setBackendSynthComplete } = useAiState();
@@ -96,6 +96,9 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
   const handleWebSocketMessage = useCallback((message: MessageEvent) => {
     console.log('Received message from server:', message);
     switch (message.type) {
+      case 'llm-models':
+        setLlmModels(message as MessageEvent & LlmModelStatus);
+        break;
       case 'control':
         if (message.text) {
           handleControlMessage(message.text);
@@ -125,9 +128,6 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
         wsService.setAppearanceModelUrl(appearanceModelUrl.current);
 
         setAiState('idle');
-        break;
-      case 'appearance':
-        applyAppearanceCommands(message.actions?.appearance, appearanceModelUrl.current);
         break;
       case 'full-text':
         if (message.text) {
@@ -161,10 +161,12 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
         break;
       case 'audio':
         if (aiState === 'interrupted' || aiState === 'listening') {
+          message.onAppearancePlayback?.(false);
           console.log('Audio playback intercepted. Sentence:', message.display_text?.text);
         } else {
           console.log("actions", message.actions);
           addAudioTask({
+            onAppearancePlayback: message.onAppearancePlayback,
             audioBase64: message.audio || '',
             volumes: message.volumes || [],
             sliceLength: message.slice_length || 0,
@@ -306,7 +308,10 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
   }, [wsUrl]);
 
   useEffect(() => {
-    const stateSubscription = wsService.onStateChange(setWsState);
+    const stateSubscription = wsService.onStateChange(state => {
+      setWsState(state);
+      if (state !== 'OPEN') setLlmModels(undefined);
+    });
     const messageSubscription = wsService.onMessage(handleWebSocketMessage);
     return () => {
       stateSubscription.unsubscribe();
@@ -317,12 +322,13 @@ function WebSocketHandler({ children }: { children: React.ReactNode }) {
   const webSocketContextValue = useMemo(() => ({
     sendMessage: wsService.sendMessage.bind(wsService),
     wsState,
+    llmModels,
     reconnect: () => wsService.connect(wsUrl),
     wsUrl,
     setWsUrl,
     baseUrl,
     setBaseUrl,
-  }), [wsState, wsUrl, baseUrl]);
+  }), [wsState, wsUrl, baseUrl, llmModels]);
 
   return (
     <WebSocketContext.Provider value={webSocketContextValue}>

@@ -31,6 +31,7 @@ from ...config_manager import TTSPreprocessorConfig
 from ..input_types import BatchInput, TextSource
 from prompts import prompt_loader
 from ...utils.appearance_tags import strip_appearance_tags
+from ...utils.appearance_requests import appearance_commands
 from ...utils.sentence_divider import SentenceWithTags
 from ...mcpp.tool_manager import ToolManager
 from ...mcpp.json_detector import StreamJSONDetector
@@ -77,6 +78,10 @@ class BasicMemoryAgent(AgentInterface):
         self._use_mcpp = use_mcpp
         self.interrupt_method = interrupt_method
         self._tool_prompts = tool_prompts or {}
+        self._mio_request_prompt = self._mio_result_prompt = ""
+        if self._tool_prompts.get("live2d_expression_prompt") == "mio_dialogue_common":
+            self._mio_request_prompt = prompt_loader.load_util("mio_appearance_request").strip()
+            self._mio_result_prompt = prompt_loader.load_util("mio_appearance_result").strip()
         self._interrupt_handled = False
         self.prompt_mode_flag = False
 
@@ -610,14 +615,22 @@ class BasicMemoryAgent(AgentInterface):
         extracted = actions_extractor(self._live2d_model)(divided)
         displayed = display_processor()(extracted)
 
-        @tts_filter(self._tts_preprocessor_config)
+        @tts_filter(self._tts_preprocessor_config, self._live2d_model)
         async def prepare_output(*args, **kwargs):
+            batch = args[0] if args else kwargs.get("input_data")
             async for item in displayed(*args, **kwargs):
                 if isinstance(item, dict) and item.get("type") == "file_reply":
                     # Preserve dots and spacing in file names and skip action parsing.
                     text = item["text"]
                     yield SentenceWithTags(text=text, tags=[]), DisplayText(text=text), Actions()
                 else:
+                    if self._mio_request_prompt and isinstance(item, tuple) and item[2].appearance:
+                        metadata = (batch.metadata if batch else None) or {}
+                        if not any(metadata.get(key) for key in (
+                            "appearance_required", "appearance_lookup_reply", "verified_lookup",
+                        )):
+                            # The divider emits each directive as its own empty sentence.
+                            continue
                     yield item
 
         return prepare_output
@@ -761,6 +774,9 @@ class BasicMemoryAgent(AgentInterface):
         if appearance is not None:
             system += "\n확인된 외형 결과: " + json.dumps(appearance, ensure_ascii=False)
         reply = await self._lookup_text(messages, system, stage="final")
+        return self._verified_sentence(reply, allowed_text)
+
+    def _verified_sentence(self, reply, allowed_text):
         tag, body = re.match(r"^(\[[a-z_]+\])?\s*(.*)$", reply, re.S).groups()
         if " ".join(body.split()) != " ".join(allowed_text.split()):
             return allowed_text
@@ -815,6 +831,10 @@ class BasicMemoryAgent(AgentInterface):
         if intent.appearance and not remember:
             input_data.metadata["appearance_messages"] = messages
             input_data.metadata["verified_lookup"] = (sentence, evidence is not None)
+            commands = self._resolve_appearance_request(self._to_text_prompt(input_data))
+            if commands:
+                yield "".join(f"[appearance:{command}]" for command in commands)
+                return
             # The caller buffers this draft. It uses only appearance directives
             # and speaks after the browser has acknowledged the action.
             draft = await self._lookup_text(
@@ -833,6 +853,11 @@ class BasicMemoryAgent(AgentInterface):
             self.remember_appearance_reply(reply, input_data)
         yield reply
 
+    def _resolve_appearance_request(self, text: str) -> tuple[str, ...] | None:
+        if getattr(self._live2d_model, "uses_persistent_appearance", False):
+            return appearance_commands(text)
+        return None
+
     def _chat_function_factory(
         self,
     ) -> Callable[[BatchInput], AsyncIterator[Union[SentenceOutput, Dict[str, Any]]]]:
@@ -849,10 +874,13 @@ class BasicMemoryAgent(AgentInterface):
             messages = self._to_messages(input_data)
             remember = not (input_data.metadata or {}).get("appearance_draft")
             system = self._system
+            if self._mio_request_prompt:
+                system = system.rstrip() + "\n\n" + self._mio_request_prompt
             appearance_messages = None
             if not remember:
                 appearance_messages = [dict(message) for message in messages]
                 input_data.metadata["appearance_messages"] = appearance_messages
+            if not remember and not self._mio_request_prompt:
                 system += (
                     "\n\n[외형 실행 전 단계] 외형을 바꿀 때는 실행할 외형 태그만 출력하고 대사는 기다려. "
                     "사용자가 명시적으로 요청한 외형은 이미 적용돼 보여도 태그를 출력해서 상태를 확인해. "
@@ -897,16 +925,38 @@ class BasicMemoryAgent(AgentInterface):
                                 self.remember_appearance_reply(item["text"], input_data)
                             yield item
                     if appearance_request and not remember and input_data.metadata.get("appearance_lookup_reply"):
-                        yield await self._lookup_text(
-                            [{"role": "user", "content": appearance_request}], system,
-                            stage="appearance draft", private_input=True,
-                        )
+                        commands = self._resolve_appearance_request(appearance_request)
+                        if commands:
+                            yield "".join(f"[appearance:{command}]" for command in commands)
+                        else:
+                            yield await self._lookup_text(
+                                [{"role": "user", "content": appearance_request}], system,
+                                stage="appearance draft", private_input=True,
+                            )
                 return
             intent = classify_lookup(user_text)
             if intent:
                 async for output in self._lookup_turn(intent, input_data, messages, system, remember):
                     yield output
                 return
+
+            commands = self._resolve_appearance_request(user_text)
+            if (self._mio_request_prompt and commands is None and not remember
+                    and re.fullmatch(r"(?:다른|반대)\s*쪽(?:\s*눈)?도(?:\s*(?:바꿔|해)\s*(?:줘|봐)?)?[.!? ]*", user_text.strip())
+                    and any(re.search(r"눈|오드\s*아이", str(msg.get("content", "")))
+                            for msg in messages[-3:-1])):
+                # Let the model resolve the requested side from this conversation.
+                commands = ()
+            if commands is not None:
+                if remember:
+                    reply = "지금은 화면에서 외형 변경 결과를 확인할 수 없어."
+                    self.remember_appearance_reply(reply, input_data)
+                    yield reply
+                    return
+                input_data.metadata["appearance_required"] = True
+                if commands:
+                    yield "".join(f"[appearance:{command}]" for command in commands)
+                    return
 
             tools = None
             tool_mode = None
@@ -1014,20 +1064,36 @@ class BasicMemoryAgent(AgentInterface):
                 yield output
             return
 
+        if tool_result is None:
+            async def unconfirmed_text():
+                yield "요청한 외형 변경은 확인하지 못했어."
+
+            async for output in self._format_stream(unconfirmed_text)():
+                yield output
+            return
+
         fallback = (
             "요청한 외형 변경을 전부 확인하지 못했어."
             if len(tool_result["results"]) > 1 else "아직 외형이 바뀌었는지 확인하지 못했어."
         )
         confirmed = tool_result["all_requested_changes_confirmed"]
+        already = all(result["status"] == "already_applied" for result in tool_result["results"])
         requirement = (
             "현재 활성 외형만 사실로 말해. already_applied는 이미 그 상태라고 말해."
             if confirmed else f"외형이 바뀌었다고 단정하지 말고 다음 문장 그대로 말해. {fallback}"
         )
-        system = (
-            f"{self._system}\n\n"
+        instructions = self._mio_result_prompt or (
             "이제 외형 실행이 끝난 최종 대사 단계야. 아래 JSON은 내부 도구 결과야. "
             "결과의 키, ID, 상태 코드, 외형 명령, 생각 과정은 말하지 마. "
-            f"자연스러운 한국어 반말만 말하고 필요하면 기존 감정 태그를 하나 붙여. {requirement}\n"
+            "자연스러운 한국어 반말만 말하고 필요하면 기존 감정 태그를 하나 붙여."
+        )
+        if not self._mio_result_prompt or not confirmed:
+            instructions += " " + requirement
+        else:
+            confirmation = "응, 이미 부탁한 모습 그대로야." if already else "응, 부탁한 대로 바꿨어."
+            instructions += f" 확인 대사는 이 문장을 사용해. {confirmation}"
+        system = (
+            f"{self._system.rstrip()}\n\n{instructions}\n"
             f"<internal_tool_result>{json.dumps(tool_result, ensure_ascii=False)}</internal_tool_result>"
         )
         messages = input_data.metadata["appearance_messages"]
@@ -1040,10 +1106,11 @@ class BasicMemoryAgent(AgentInterface):
 
         reply = re.sub(r"<think>.*?(?:</think>|$)", "", "".join(parts), flags=re.S | re.I)
         reply = strip_appearance_tags(reply).strip()
-        already = all(result["status"] == "already_applied" for result in tool_result["results"])
         if not confirmed:
             # A failed or unknown action must never produce a free-form success claim.
             reply = fallback
+        elif self._mio_result_prompt:
+            reply = self._verified_sentence(reply, confirmation)
         elif (
             not reply
             or reply.startswith(("{", "```", "Error calling"))

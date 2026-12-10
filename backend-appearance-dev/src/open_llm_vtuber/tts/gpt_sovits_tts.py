@@ -31,12 +31,8 @@ class TTSEngine(TTSInterface):
         self.media_type = media_type
         self.streaming_mode = streaming_mode
 
-    def generate_audio(self, text, file_name_no_ext=None):
-        file_name = self.generate_cache_file_name(file_name_no_ext, self.media_type)
-        cleaned_text = re.sub(r"\[.*?\]", "", text)
-        # Prepare the data for the POST request
-        data = {
-            "text": cleaned_text,
+    def synthesis_options(self):
+        return {
             "text_lang": self.text_lang,
             "ref_audio_path": self.ref_audio_path,
             "prompt_lang": self.prompt_lang,
@@ -46,6 +42,11 @@ class TTSEngine(TTSInterface):
             "media_type": self.media_type,
             "streaming_mode": self.streaming_mode,
         }
+
+    def generate_audio(self, text, file_name_no_ext=None):
+        file_name = self.generate_cache_file_name(file_name_no_ext, self.media_type)
+        cleaned_text = re.sub(r"\[.*?\]", "", text)
+        data = {"text": cleaned_text, **self.synthesis_options()}
 
         # Send POST request to the TTS API
         response = requests.get(self.api_url, params=data, timeout=120)

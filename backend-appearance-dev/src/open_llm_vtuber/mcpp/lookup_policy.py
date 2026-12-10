@@ -97,7 +97,7 @@ def classify_lookup(text: str) -> LookupIntent | None:
     kind = kinds[0]
     if kind == "clock":
         match = _TIME.search(query)
-        prefix = re.sub(r"^(?:미오야?[,\s]+)?\s*", "", query[:match.start()])
+        prefix = re.sub(r"^\s*(?:(?:미오야?|누나)[,\s]+)?", "", query[:match.start()])
         if not re.fullmatch(r"(?:(?:지금|현재|오늘|서울(?:은|의)?|한국(?:은|의)?|우리나라(?:는|의)?)\s*)*[, ]*", prefix):
             return LookupIntent("unsupported", appearance)
         return LookupIntent("date" if re.search(r"날짜|며칠|몇\s*월", match[0]) else "clock", appearance)

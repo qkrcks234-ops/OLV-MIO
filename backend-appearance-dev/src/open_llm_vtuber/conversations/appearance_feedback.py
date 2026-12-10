@@ -1,3 +1,4 @@
+import asyncio
 import json
 from uuid import uuid4
 
@@ -36,7 +37,7 @@ def matches_appearance(command: str, ids: list[str]) -> bool:
 
 
 async def request_appearance(
-    send: WebSocketSend, scope: dict[str, str], command: str,
+    send: WebSocketSend, scope: dict[str, str], command: str, *, playback=False,
 ) -> dict:
     action = {
         "action_id": uuid4().hex,
@@ -67,10 +68,26 @@ async def request_appearance(
 
     response = await message_handler.wait_for_response(
         scope["client_uid"], "appearance-result", action["action_id"],
-        timeout=APPEARANCE_TIMEOUT, send=send_action, validate=valid,
+        timeout=15.0 if playback else APPEARANCE_TIMEOUT, send=send_action, validate=valid,
     )
     return {
         **action,
         "status": response["status"] if response else "timeout",
         "active_ids": response["active_ids"] if response else None,
     }
+
+
+async def request_on_playback(send, scope, commands, audio):
+    """Register every result waiter before sending the single audio packet."""
+    if not audio.get("audio"):
+        return [{"requested_action": cmd, "status": "rejected", "active_ids": None} for cmd in commands]
+    actions = []
+
+    async def attach(raw):
+        actions.append(json.loads(raw))
+        if len(actions) == len(commands):
+            await send(json.dumps({**audio, **scope, "playback_appearance": actions}))
+
+    return await asyncio.gather(*(
+        request_appearance(attach, scope, cmd, playback=True) for cmd in commands
+    ))

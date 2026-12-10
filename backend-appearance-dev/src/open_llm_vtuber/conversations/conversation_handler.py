@@ -102,7 +102,8 @@ async def handle_conversation_trigger(
             await asyncio.gather(previous, return_exceptions=True)
 
         request_id = data.get("appearance_request_id")
-        if not isinstance(request_id, str) or not (
+        playback_appearance = data.get("playback_appearance") is True and data.get("appearance_feedback") is True
+        if not playback_appearance or not isinstance(request_id, str) or not (
             1 <= len(request_id) <= 16 and request_id.isascii() and request_id.isdecimal()
         ):
             request_id = None
@@ -117,6 +118,7 @@ async def handle_conversation_trigger(
                 metadata=metadata,
                 appearance_request_id=request_id,
                 appearance_feedback=data.get("appearance_feedback") is True,
+                playback_appearance=playback_appearance,
             )
         )
 

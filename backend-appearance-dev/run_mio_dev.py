@@ -10,9 +10,12 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from loguru import logger
+from prompts import prompt_loader
 
 from src.open_llm_vtuber.config_manager import read_yaml, validate_config
 from src.open_llm_vtuber.live2d_model import Live2dModel
+from src.open_llm_vtuber.agent.ollama_models import OllamaModels
+from src.open_llm_vtuber.agent.stateless_llm.ollama_llm import OllamaLLM
 from src.open_llm_vtuber.mcpp.server_registry import ServerRegistry
 from src.open_llm_vtuber.routes import init_client_ws_route
 from src.open_llm_vtuber.server import AvatarStaticFiles, CORSStaticFiles
@@ -31,6 +34,11 @@ def make_app(
 ):
     config_data = read_yaml(str(config_file))
     character = config_data["character_config"]
+    prompts = config_data["system_config"]["tool_prompts"]
+    if (character["live2d_model_name"] == "alexia"
+            and prompts.get("live2d_expression_prompt") == "mio_plain_dialogue"):
+        character["persona_prompt"] = prompt_loader.load_persona("mio").rstrip() + "\n\n"
+        prompts["live2d_expression_prompt"] = "mio_dialogue_common"
     asr_options = character["asr_config"].get("sherpa_onnx_asr", {})
     for key, value in asr_options.items():
         if isinstance(value, str) and Path(value).parts[:1] == ("models",):
@@ -54,7 +62,8 @@ def make_app(
     class DevelopmentContext(ServiceContext):
         def init_live2d(self, live2d_model_name: str) -> None:
             self.live2d_model = Live2dModel(
-                live2d_model_name, model_dict_path=str(install / "model_dict.json")
+                live2d_model_name, model_dict_path=str(install / "model_dict.json"),
+                alexia_appearance=True,
             )
 
         def init_asr(self, asr_config) -> None:
@@ -63,11 +72,19 @@ def make_app(
 
     context = DevelopmentContext(mcp_config)
     context.mcp_server_registery = registry
+    models = None
+    ollama_config = config.character_config.agent_config.llm_configs.ollama_llm
+    if basic["llm_provider"] == "ollama_llm":
+        options = ollama_config.model_dump(exclude={"interrupt_method"})
+        context.managed_ollama = OllamaLLM(**options, preload=False)
+        models = OllamaModels(context.managed_ollama, ROOT / "mio_llm_selection.json")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         try:
             await context.load_from_config(config)
+            if models:
+                await models.initialize()
             yield
         finally:
             await context.close()
@@ -79,7 +96,7 @@ def make_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.include_router(init_client_ws_route(context))
+    app.include_router(init_client_ws_route(context, models))
 
     cache = ROOT / "cache"
     cache.mkdir(exist_ok=True)

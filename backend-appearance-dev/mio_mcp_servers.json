@@ -1,5 +1,13 @@
 {
   "mcp_servers": {
+    "mio_clock": {
+      "command": "$python",
+      "args": ["-B", "dev_mcp_clock.py"],
+      "cwd": ".",
+      "connect_timeout": 10,
+      "timeout": 3,
+      "allowed_tools": ["get_current_time"]
+    },
     "mio_web": {
       "command": "$python",
       "args": ["-B", "dev_mcp_tavily.py"],

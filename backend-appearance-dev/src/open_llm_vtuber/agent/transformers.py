@@ -1,5 +1,6 @@
 from typing import AsyncIterator, Tuple, Callable, List, Union, Dict, Any
 from functools import wraps
+from dataclasses import replace
 from .output_types import Actions, SentenceOutput, DisplayText
 from ..utils.tts_preprocessor import tts_filter as filter_text
 from ..live2d_model import Live2dModel
@@ -160,6 +161,7 @@ def display_processor():
 
 def tts_filter(
     tts_preprocessor_config: TTSPreprocessorConfig = None,
+    live2d_model: Live2dModel = None,
 ):
     """
     Decorator that filters text for TTS, passing through dicts.
@@ -182,6 +184,7 @@ def tts_filter(
         ) -> AsyncIterator[Union[SentenceOutput, Dict[str, Any]]]:  # Yield type hint
             stream = func(*args, **kwargs)
             config = tts_preprocessor_config or TTSPreprocessorConfig()
+            first_visible = True
 
             async for item in stream:
                 if isinstance(item, dict) and item.get("type") == "web_reply":
@@ -192,7 +195,14 @@ def tts_filter(
                     and isinstance(item[1], DisplayText)
                 ):
                     sentence, display, actions = item
-                    speech = "" if any(tag.name == "think" for tag in sentence.tags) else display.text
+                    thinking = any(tag.name == "think" for tag in sentence.tags)
+                    speech = "" if thinking else display.text
+                    if first_visible and not thinking and display.text.strip():
+                        first_visible = False
+                        prefix, close, body = display.text.lstrip().partition("]")
+                        if (live2d_model and actions.expressions and close and prefix.startswith("[")
+                                and prefix[1:].lower() in live2d_model.emo_map):
+                            display = replace(display, text=body.lstrip())
                 elif isinstance(item, dict):
                     yield item
                     continue

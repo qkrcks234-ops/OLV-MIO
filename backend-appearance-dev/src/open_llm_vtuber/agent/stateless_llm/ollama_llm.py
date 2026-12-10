@@ -15,6 +15,7 @@ class OllamaLLM(AsyncLLM):
         temperature: float = 1.0,
         keep_alive: float = -1,
         unload_at_exit: bool = True,
+        preload: bool = True,
     ):
         self.keep_alive = keep_alive
         self.unload_at_exit = unload_at_exit
@@ -28,6 +29,13 @@ class OllamaLLM(AsyncLLM):
             temperature=temperature,
         )
         self.extra_body = {"reasoning_effort": "none"}
+        if preload:
+            self._preload(model, base_url, keep_alive)
+        if unload_at_exit:
+            atexit.register(self.cleanup)
+
+    @staticmethod
+    def _preload(model, base_url, keep_alive):
         try:
             # preload model
             logger.info("Preloading model for Ollama")
@@ -48,9 +56,6 @@ class OllamaLLM(AsyncLLM):
             )
         except Exception as e:
             logger.error(f"Failed to preload model: {e}")
-        # If keep_alive is less than 0, register cleanup to unload the model
-        if unload_at_exit:
-            atexit.register(self.cleanup)
 
     def __del__(self):
         """Destructor to unload the model"""

@@ -137,26 +137,29 @@ class TTSTaskManager:
         sequence_number: int,
     ) -> None:
         """Process TTS generation and queue the result for ordered delivery"""
+        payload = await self.synthesize_payload(tts_text, display_text, actions, tts_engine)
+        await self._payload_queue.put((payload, sequence_number))
+
+    async def synthesize_payload(
+        self, tts_text: str, display_text: DisplayText, actions: Optional[Actions], tts_engine: TTSInterface,
+    ) -> dict:
+        """Build one playable or silent payload and release its temporary file."""
         audio_file_path = None
         try:
             audio_file_path = await self._generate_audio(tts_engine, tts_text)
-            payload = prepare_audio_payload(
+            return prepare_audio_payload(
                 audio_path=audio_file_path,
                 display_text=display_text,
                 actions=actions,
             )
-            # Queue the payload with its sequence number
-            await self._payload_queue.put((payload, sequence_number))
 
         except Exception as e:
             logger.error(f"Error preparing audio payload: {e}")
-            # Queue silent payload for error case
-            payload = prepare_audio_payload(
+            return prepare_audio_payload(
                 audio_path=None,
                 display_text=display_text,
                 actions=actions,
             )
-            await self._payload_queue.put((payload, sequence_number))
 
         finally:
             if audio_file_path:

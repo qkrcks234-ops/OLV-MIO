@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function loadModule(relativePath) {
+function loadModule(relativePath, globals = {}) {
   const source = fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8');
   const result = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -19,10 +19,44 @@ function loadModule(relativePath) {
     setTimeout,
     clearTimeout,
     window: { location: { href: 'http://local.test/', search: '' } },
+    ...globals,
   });
   return exports;
 }
 
+test('audio playback sends the display text to both chat and subtitles independently of the emotion action', async () => {
+  const chat = [];
+  const subtitles = [];
+  const queued = [];
+  const modules = {
+    react: { useRef: current => ({ current }), useCallback: fn => fn, useEffect() {} },
+    'react-i18next': { useTranslation: () => ({}) },
+    '@/context/ai-state-context': { useAiState: () => ({ aiState: 'speaking' }) },
+    '@/context/subtitle-context': { useSubtitle: () => ({ setSubtitleText: text => subtitles.push(text) }) },
+    '@/context/chat-history-context': { useChatHistory: () => ({
+      appendResponse() {}, appendAIMessage: text => chat.push(text),
+    }) },
+    '@/context/websocket-context': { useWebSocket: () => ({ sendMessage() {} }) },
+    '@/hooks/canvas/use-live2d-expression': { useLive2DExpression: () => ({}) },
+    '@/utils/task-queue': { audioTaskQueue: { addTask: task => queued.push(task) } },
+    '@/utils/audio-manager': { audioManager: { setCurrentAudio() {}, clearCurrentAudio() {} } },
+    '@/components/ui/toaster': {}, '@cubismsdksamples/lappdefine': {},
+  };
+  class TestAudio extends EventTarget {
+    load() { this.dispatchEvent(new Event('ended')); }
+  }
+  const { useAudioTask } = loadModule('src/renderer/src/hooks/utils/use-audio-task.ts', {
+    require: id => modules[id], Audio: TestAudio,
+  });
+  const { addAudioTask } = useAudioTask();
+  const expected = ['반가워.', '왜 그래?', '정말?', '예시 [joy] 그대로.'];
+  for (const [i, text] of expected.entries()) {
+    await addAudioTask({ displayText: { text }, expressions: [[5, 'k', 'xxy', 5][i]], audioBase64: 'wav' });
+    await queued.shift()();
+  }
+  assert.deepEqual(chat, expected);
+  assert.deepEqual(subtitles, expected);
+});
 const modelUrl = 'http://local.test/live2d-models/alexia/Alexia.model3.json';
 const expressionParameters = {
   yf: ['outfit'],
@@ -229,4 +263,33 @@ test('correlated requests deduplicate pending results and reject old turns and o
   gate.resetConnection();
   assert.equal((await accept(action)).status, 'rejected');
   assert.equal(calls, 1);
+});
+test('a playback packet belongs to one live turn and settles only once', () => {
+  const { AppearanceConversation } = loadModule('src/renderer/src/services/appearance-conversation.ts');
+  const gate = new AppearanceConversation();
+  gate.accept({ type: 'set-model-and-conf', client_uid: 'client', conf_uid: 'config' });
+  const start = () => {
+    const request = gate.outgoing({ type: 'text-input' });
+    const scope = { ...request, client_uid: 'client', conf_uid: 'config', speaker_id: 'client',
+      turn_id: request.appearance_request_id, conversation_id: 'history', model_id: '/alexia' };
+    gate.accept({ ...scope, type: 'control', text: 'conversation-chain-start' });
+    return { ...scope, type: 'audio' };
+  };
+  const events = [];
+  let packet = start();
+  assert.equal(gate.bindPlayback({ ...packet, forwarded: true }, () => {}), undefined);
+  const playing = gate.bindPlayback(packet, value => events.push(value));
+  assert.equal(gate.bindPlayback(packet, () => {}), undefined);
+  assert.deepEqual(events, []);
+  playing(true);
+  playing(false);
+  assert.deepEqual(events, [true]);
+  packet = start();
+  const cancelled = gate.bindPlayback(packet, value => events.push(value));
+  gate.outgoing({ type: 'interrupt-signal' });
+  cancelled(true);
+  const failed = gate.bindPlayback(start(), value => events.push(value));
+  failed(false);
+  failed(true);
+  assert.deepEqual(events, [true, false]);
 });

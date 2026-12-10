@@ -93,6 +93,15 @@ class AsyncLLM(StatelessLLMInterface):
         in_tool_call = False
 
         try:
+            if getattr(self, "accepts_images", None) is False:
+                messages = [
+                    {**message, "content": [part for part in message["content"] if part.get("type") != "image_url"]}
+                    if isinstance(message.get("content"), list) else message
+                    for message in messages
+                ]
+                if messages and messages[-1].get("content") == []:
+                    yield "이 모델은 이미지를 볼 수 없어. 텍스트로 알려줘."
+                    return
             # If system prompt is provided, add it to the messages
             messages_with_system = messages
             if system:
@@ -116,7 +125,7 @@ class AsyncLLM(StatelessLLMInterface):
                 messages=messages_with_system,
                 model=self.model,
                 stream=True,
-                temperature=self.temperature,
+                temperature=self.temperature if self.temperature is not None else NOT_GIVEN,
                 extra_body=getattr(self, "extra_body", None),
                 tools=available_tools,
                 response_format=response_format,

@@ -61,13 +61,14 @@ class WSMessage(TypedDict, total=False):
 class WebSocketHandler:
     """Handles WebSocket connections and message routing"""
 
-    def __init__(self, default_context_cache: ServiceContext):
+    def __init__(self, default_context_cache: ServiceContext, llm_models=None):
         """Initialize the WebSocket handler with default context"""
         self.client_connections: Dict[str, WebSocket] = {}
         self.client_contexts: Dict[str, ServiceContext] = {}
         self.chat_group_manager = ChatGroupManager()
         self.current_conversation_tasks: Dict[str, Optional[asyncio.Task]] = {}
         self.default_context_cache = default_context_cache
+        self.llm_models = llm_models
         self.received_data_buffers: Dict[str, np.ndarray] = {}
 
         # Message handlers mapping
@@ -516,6 +517,28 @@ class WebSocketHandler:
         self, websocket: WebSocket, client_uid: str, data: WSMessage
     ) -> None:
         """Handle triggers that start a conversation"""
+        if not self.llm_models:
+            await self._start_conversation(websocket, client_uid, data)
+            return
+        await self.llm_models.refresh()
+        async with self.llm_models.admission:
+            if not self.llm_models.conversation_ready():
+                self.received_data_buffers[client_uid] = np.array([])
+                await websocket.send_text(json.dumps({
+                    "type": "error", "message": "LLM 준비가 끝나면 다시 대화해 주세요.",
+                }))
+                return
+            await self._start_conversation(websocket, client_uid, data)
+
+    async def send_llm_models(self, websocket):
+        await websocket.send_text(json.dumps({"type": "llm-models", **await self.llm_models.status()}))
+
+    async def publish_llm_models(self):
+        await asyncio.gather(*(self.send_llm_models(socket)
+                               for socket in list(self.client_connections.values())),
+                             return_exceptions=True)
+
+    async def _start_conversation(self, websocket, client_uid, data):
         await handle_conversation_trigger(
             msg_type=data.get("type", ""),
             data=data,
@@ -550,6 +573,7 @@ class WebSocketHandler:
         config_file_name = data.get("file")
         if config_file_name:
             context = self.client_contexts[client_uid]
+            context.managed_ollama = self.default_context_cache.managed_ollama
             await context.handle_config_switch(websocket, config_file_name)
 
     async def _handle_fetch_backgrounds(

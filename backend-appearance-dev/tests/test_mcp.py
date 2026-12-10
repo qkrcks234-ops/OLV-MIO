@@ -57,7 +57,12 @@ class RegistryTests(unittest.TestCase):
             finally:
                 os.chdir(cwd)
         self.assertEqual(registry.config_path, DEFAULT_MCP_CONFIG)
-        self.assertEqual(set(registry.servers), {"mio_test", "mio_test_secondary", "mio_files", "mio_web"})
+        allowed = {
+            "mio_test": {"get_test_status"}, "mio_test_secondary": {"get_test_status"},
+            "mio_files": {"search_files", "list_files", "read_file"},
+            "mio_web": {"search"}, "mio_clock": {"get_current_time"},
+        }
+        self.assertEqual(set(registry.servers), set(allowed))
         for server in registry.servers.values():
             if sys.platform == "win32" and Path(sys.prefix) != Path(sys.base_prefix):
                 self.assertEqual(server.command, sys._base_executable)
@@ -66,12 +71,8 @@ class RegistryTests(unittest.TestCase):
                 self.assertEqual(server.command, sys.executable)
             if server.name == "mio_web":
                 self.assertEqual(server.args, ["-B", "dev_mcp_tavily.py"])
-                self.assertTrue((Path(server.cwd) / server.args[1]).is_file())
-                self.assertEqual(server.allowed_tools, {"search"})
-                continue
             self.assertTrue((Path(server.cwd) / server.args[1]).is_file())
-            expected = {"search_files", "list_files", "read_file"} if server.name == "mio_files" else {"get_test_status"}
-            self.assertEqual(server.allowed_tools, expected)
+            self.assertEqual(server.allowed_tools, allowed[server.name])
 
     def test_timeout_values_use_seconds_and_omission_uses_sdk_default(self):
         self.assertEqual(ServerRegistry._timeout({"timeout": 1.25}, "timeout", "test"), timedelta(seconds=1.25))

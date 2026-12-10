@@ -56,7 +56,8 @@ class AgentFactory:
                 )
 
             # Create the stateless LLM
-            llm = StatelessLLMFactory.create_llm(
+            llm = kwargs.get("managed_ollama") if llm_provider == "ollama_llm" else None
+            llm = llm or StatelessLLMFactory.create_llm(
                 llm_provider=llm_provider, system_prompt=system_prompt, **llm_config
             )
 

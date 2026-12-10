@@ -64,6 +64,7 @@ function SettingUI({ open, onClose }: SettingUIProps): JSX.Element {
       <Tabs.ContentGroup>
         <Tabs.Content value="general" {...settingStyles.settingUI.tabs.content}>
           <General
+            modelSettingsOpen={open && activeTab === 'general'}
             onSave={handleSaveCallback}
             onCancel={handleCancelCallback}
           />
@@ -91,7 +92,7 @@ function SettingUI({ open, onClose }: SettingUIProps): JSX.Element {
         </Tabs.Content>
       </Tabs.ContentGroup>
     ),
-    [handleSaveCallback, handleCancelCallback],
+    [open, activeTab, handleSaveCallback, handleCancelCallback],
   );
 
   return (

@@ -7,8 +7,10 @@ import { useConfig } from "@/context/character-config-context";
 import { useGeneralSettings } from "@/hooks/sidebar/setting/use-general-settings";
 import { useWebSocket } from "@/context/websocket-context";
 import { SelectField, SwitchField, InputField } from "./common";
+import { LlmModelSetting } from "./llm-model-setting";
 
 interface GeneralProps {
+  modelSettingsOpen: boolean;
   onSave?: (callback: () => void) => () => void;
   onCancel?: (callback: () => void) => () => void;
 }
@@ -47,7 +49,7 @@ const useCollections = () => {
   };
 };
 
-function General({ onSave, onCancel }: GeneralProps): JSX.Element {
+function General({ onSave, onCancel, modelSettingsOpen }: GeneralProps): JSX.Element {
   const { t, i18n } = useTranslation();
   const bgUrlContext = useBgUrl();
   const { confName, setConfName } = useConfig();
@@ -79,6 +81,7 @@ function General({ onSave, onCancel }: GeneralProps): JSX.Element {
 
   return (
     <Stack {...settingStyles.common.container}>
+      <LlmModelSetting active={modelSettingsOpen} />
       <SelectField
         label={t("settings.general.language")}
         value={settings.language}

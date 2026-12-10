@@ -2,6 +2,8 @@ import json
 import chardet
 from loguru import logger
 
+_ALEXIA_APPEARANCE_EXPRESSIONS = {"yf", "yfmz", "yjys1", "yjys2", "zs1"}
+
 # This class will only prepare the payload for the live2d model
 # the process of sending the payload should be done by the caller
 # This class is **Not responsible** for sending the payload to the server
@@ -26,11 +28,17 @@ class Live2dModel:
     emo_str: str
 
     def __init__(
-        self, live2d_model_name: str, model_dict_path: str = "model_dict.json"
+        self, live2d_model_name: str, model_dict_path: str = "model_dict.json",
+        *, alexia_appearance: bool = False,
     ):
         self.model_dict_path: str = model_dict_path
         self.live2d_model_name: str = live2d_model_name
+        self._alexia_appearance = alexia_appearance
         self.set_model(live2d_model_name)
+
+    @property
+    def uses_persistent_appearance(self) -> bool:
+        return self._alexia_appearance and self.live2d_model_name.lower() == "alexia"
 
     def set_model(self, model_name: str) -> None:
         """
@@ -45,8 +53,13 @@ class Live2dModel:
         """
 
         self.model_info: dict = self._lookup_model_info(model_name)
+        self.live2d_model_name = model_name
         self.emo_map: dict = {
             k.lower(): v for k, v in self.model_info["emotionMap"].items()
+            if not (
+                self.uses_persistent_appearance and isinstance(v, str)
+                and v in _ALEXIA_APPEARANCE_EXPRESSIONS
+            )
         }
         self.emo_str: str = " ".join([f"[{key}]," for key in self.emo_map.keys()])
         # emo_str is a string of the keys in the emoMap dictionary. The keys are enclosed in square brackets.

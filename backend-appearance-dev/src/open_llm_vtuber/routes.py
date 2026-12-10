@@ -3,7 +3,8 @@ import json
 from uuid import uuid4
 import numpy as np
 from datetime import datetime
-from fastapi import APIRouter, WebSocket, UploadFile, File, Response
+from fastapi import APIRouter, HTTPException, Request, WebSocket, UploadFile, File, Response
+from pydantic import BaseModel
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 from loguru import logger
@@ -12,7 +13,11 @@ from .websocket_handler import WebSocketHandler
 from .proxy_handler import ProxyHandler
 
 
-def init_client_ws_route(default_context_cache: ServiceContext) -> APIRouter:
+class ModelSelection(BaseModel):
+    model: str
+
+
+def init_client_ws_route(default_context_cache: ServiceContext, models=None) -> APIRouter:
     """
     Create and return API routes for handling the `/client-ws` WebSocket connections.
 
@@ -24,7 +29,31 @@ def init_client_ws_route(default_context_cache: ServiceContext) -> APIRouter:
     """
 
     router = APIRouter()
-    ws_handler = WebSocketHandler(default_context_cache)
+    ws_handler = WebSocketHandler(default_context_cache, models)
+
+    if models:
+        @router.get("/api/mio/llm-models")
+        async def llm_models(refresh: bool = False):
+            before = await models.status()
+            await models.refresh(force=refresh)
+            status = await models.status()
+            if status != before:
+                await ws_handler.publish_llm_models()
+            return status
+
+        @router.post("/api/mio/llm-models", status_code=202)
+        async def select_llm_model(selection: ModelSelection, request: Request):
+            # The native launcher sends no Origin. Browser writes are same-origin.
+            origin = request.headers.get("origin")
+            if origin and origin != str(request.base_url).rstrip("/"):
+                raise HTTPException(403, "Same-origin model selection required")
+            if request.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+                raise HTTPException(415, "JSON required")
+            try:
+                await models.request(selection.model, ws_handler)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            return await models.status()
 
     @router.websocket("/client-ws")
     async def websocket_endpoint(websocket: WebSocket):
@@ -34,6 +63,9 @@ def init_client_ws_route(default_context_cache: ServiceContext) -> APIRouter:
 
         try:
             await ws_handler.handle_new_connection(websocket, client_uid)
+            if models:
+                await models.refresh()
+                await ws_handler.send_llm_models(websocket)
             await ws_handler.handle_websocket_communication(websocket, client_uid)
         except WebSocketDisconnect:
             pass

@@ -55,10 +55,11 @@ function HelpIcon({ content }: HelpIconProps): JSX.Element {
 
 // Common Props Types
 interface SelectFieldProps {
+  disabled?: boolean;
   label: string
   value: string[]
   onChange: (value: string[]) => void
-  collection: ReturnType<typeof createListCollection<{ label: string; value: string }>>
+  collection: ReturnType<typeof createListCollection<{ label: string; value: string; disabled?: boolean }>>
   placeholder: string
 }
 
@@ -90,6 +91,7 @@ interface InputFieldProps {
 
 // Reusable Components
 export function SelectField({
+  disabled,
   label,
   value,
   onChange,
@@ -104,6 +106,7 @@ export function SelectField({
       <SelectRoot
         {...settingStyles.general.select.root}
         collection={collection}
+        disabled={disabled}
         value={value}
         onValueChange={(e) => onChange(e.value)}
       >

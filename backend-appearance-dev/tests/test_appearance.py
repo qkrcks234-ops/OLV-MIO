@@ -10,11 +10,53 @@ from src.open_llm_vtuber.config_manager import TTSPreprocessorConfig
 from src.open_llm_vtuber.conversations.single_conversation import process_single_conversation
 from src.open_llm_vtuber.live2d_model import Live2dModel
 from src.open_llm_vtuber.message_handler import message_handler
-from src.open_llm_vtuber.conversations.appearance_feedback import request_appearance
+from src.open_llm_vtuber.conversations.appearance_feedback import request_appearance, request_on_playback
 from src.open_llm_vtuber.mcpp.tool_executor import ToolExecutor
 from src.open_llm_vtuber.mcpp.tool_manager import ToolManager
 from src.open_llm_vtuber.mcpp.types import FormattedTool, ToolCallFunctionObject, ToolCallObject
 from src.open_llm_vtuber.utils.appearance_tags import AppearanceDirective, AppearanceTagScanner
+from src.open_llm_vtuber.utils.appearance_requests import appearance_commands
+
+
+class AppearanceRequestTests(unittest.TestCase):
+    def test_seoul_clock_accepts_vocative_without_accepting_foreign_locations(self):
+        from src.open_llm_vtuber.mcpp.lookup_policy import classify_lookup
+
+        self.assertEqual(classify_lookup("누나, 지금 몇 시야?").kind, "clock")
+        self.assertEqual(classify_lookup("누나, 오늘 며칠이야?").kind, "date")
+        self.assertEqual(classify_lookup("누나, 런던은 지금 몇 시야?").kind, "unsupported")
+
+    def test_clear_requests_and_non_command_dialogue(self):
+        cases = {
+            "누나, 오늘은 따뜻한 잠옷으로 갈아입어 줘.": ("set:outfit.pajama_hood_up",),
+            "후드 내려 봐.": ("set:outfit.pajama_hood_down",),
+            "오드아이 해봐.": ("set:eyes.right_purple",),
+            "양쪽 눈을 보라색으로 바꾸고 팔짱 껴 봐.": (
+                "set:eyes.right_purple", "set:eyes.left_purple", "set:pose.arms_crossed",
+            ),
+            "왼쪽 눈 색만 원래대로 돌려줘.": ("clear:eyes.left_purple",),
+            "눈 색 원래대로 돌려줘.": ("clear-slot:eyes",),
+            "눈 색 모두 원래대로 돌려줘.": ("clear-slot:eyes",),
+            "전부 원래대로 돌아와.": ("reset",),
+            "외형 바꿔 줘.": (),
+            "후드 내려 봐라는 문장을 번역해 줘.": None,
+            "파자마 입지 마.": None,
+            "파자마 입어도 돼?": None,
+            "웃어 봐.": None,
+        }
+        for phrase, expected in cases.items():
+            with self.subTest(phrase=phrase):
+                self.assertEqual(appearance_commands(phrase), expected)
+
+    def test_alexia_hides_transient_aliases_without_editing_model_metadata(self):
+        model_info = {"emotionMap": {"joy": 5, "smirk": "lh", "pajama": "yf", "odd_eye": "yjys1"}}
+        with patch.object(Live2dModel, "_lookup_model_info", return_value=model_info):
+            alexia = Live2dModel("alexia", alexia_appearance=True)
+            other = Live2dModel("other", alexia_appearance=True)
+        self.assertNotIn("[pajama]", alexia.emo_str)
+        self.assertEqual(alexia.extract_emotion("[pajama][joy][odd_eye][smirk]"), [5, "lh"])
+        self.assertEqual(alexia.model_info["emotionMap"]["pajama"], "yf")
+        self.assertIn("[pajama]", other.emo_str)
 
 
 class ScannerTests(unittest.TestCase):
@@ -70,6 +112,7 @@ class ScriptedNativeToolLLM(AsyncLLM):
 class AppearancePipelineTests(unittest.IsolatedAsyncioTestCase):
     def make_context(self, chunks, model_name="alexia"):
         model = object.__new__(Live2dModel)
+        model._alexia_appearance = False
         model.live2d_model_name = model_name
         model.model_info = {"url": "/live2d-models/alexia/Alexia.model3.json"}
         model.emo_map = {"joy": 5}
@@ -153,6 +196,48 @@ class AppearancePipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("잠옷 입어볼게", speech)
         self.assertNotIn("appearance", history.call_args.kwargs["content"])
         self.assertNotIn("appearance", context.agent_engine._memory[-1]["content"])
+
+    async def test_leading_emotion_is_private_to_actions_in_chat_and_subtitle_packet(self):
+        for tag, value, words in (("joy", 5, "반가워."), ("crying", "k", "왜 그래?"),
+                                  ("sparkle", "xxy", "정말?"), ("custom", 8, "좋아.")):
+            with self.subTest(tag=tag):
+                context = self.make_context(["[", tag + "] ", words])
+                context.live2d_model.emo_map[tag] = value
+                reply, packets, _ = await self.feedback_turn(context, [], "안녕.")
+                audio = next(p for p in packets if p["type"] == "audio")
+                self.assertEqual(audio["actions"]["expressions"], [value])
+                self.assertEqual(audio["display_text"]["text"].strip(), words)
+                self.assertEqual(reply.strip(), words)
+                self.assertEqual(context.tts_engine.async_generate_audio.await_args.kwargs["text"].strip(), words)
+
+    async def test_literal_brackets_after_response_start_code_and_unknown_are_displayed(self):
+        for text in ("예시 [joy] 그대로.", "먼저 대답해. [joy]는 예시야.",
+                     "```text\n[joy]\n```", "[unknown] 그대로."):
+            with self.subTest(text=text):
+                context = self.make_context([text])
+                reply, _, _ = await self.feedback_turn(context, [], "예시를 설명해 줘.")
+                self.assertIn("[unknown]" if "unknown" in text else "[joy]", reply)
+
+    async def test_mio_prompt_stages_and_unsolicited_actions(self):
+        from prompts import prompt_loader
+
+        for text, expected in (("오늘 뭐 했어?", []), ("누나, 파자마 입어.", ["set:outfit.pajama_hood_up"])):
+            with self.subTest(text=text):
+                ctx = self.make_context(["[appearance:set:pose.arms_crossed] 오늘은 쉬었어."])
+                ctx.live2d_model._alexia_appearance = True
+                agent = ctx.agent_engine
+                agent._tool_prompts = {"live2d_expression_prompt": "mio_dialogue_common"}
+                agent.set_system(prompt_loader.load_persona("mio"))
+                ctx.agent_engine = agent.for_session(None, None, "")
+                agent._llm.final_chunks = ["지금 바로 해줄 수는 없어."]
+                reply, packets, _ = await self.feedback_turn(ctx, [("applied", ["yf"])] if expected else [], text)
+                if expected:
+                    self.assertEqual(reply.strip(), "응, 부탁한 대로 바꿨어.")
+                self.assertEqual([p["requested_action"] for p in packets if p["type"] == "appearance"], expected)
+                system = agent._llm.calls[-1][1]
+                self.assertEqual(system.count("너의 이름은 미오"), 1)
+                self.assertEqual("[지속 외형과 실행 전 응답]" in system, not expected)
+                self.assertEqual("<internal_tool_result>" in system, bool(expected))
 
     async def test_command_only_turn_has_no_audio_or_assistant_history(self):
         context = self.make_context(["[appearance:", "reset]"])
@@ -279,6 +364,27 @@ class AppearancePipelineTests(unittest.IsolatedAsyncioTestCase):
         context.tts_engine.async_generate_audio.assert_awaited_once()
         self.assertEqual(history.call_args.kwargs["content"], reply)
         self.assertEqual(context.agent_engine._memory[-1]["content"], reply)
+
+    async def test_explicit_request_waits_for_model_feedback_without_a_gemma_draft(self):
+        context = self.make_context(["[pajama] 파자마 입었어."])
+        context.live2d_model._alexia_appearance = True
+        reply, packets, _ = await self.feedback_turn(
+            context, [("applied", ["yf"])], "누나, 파자마 입어.",
+        )
+        calls = context.agent_engine._llm.calls
+        self.assertEqual(len(calls), 1)
+        self.assertIn('"active_ids": ["yf"]', calls[0][1])
+        self.assertEqual([p["requested_action"] for p in packets if p["type"] == "appearance"],
+                         ["set:outfit.pajama_hood_up"])
+        self.assertIn("적용돼", reply)
+
+    async def test_unconfirmed_appearance_discards_draft_success(self):
+        context = self.make_context(["[pajama] 옷을 바꿨어."])
+        context.live2d_model._alexia_appearance = True
+        reply, packets, _ = await self.feedback_turn(context, [], "외형 바꿔 줘.")
+        self.assertEqual(len(context.agent_engine._llm.calls), 1)
+        self.assertNotIn("appearance", [p["type"] for p in packets])
+        self.assertEqual(reply.strip(), "요청한 외형 변경은 확인하지 못했어.")
 
     async def test_already_applied_and_loading_failure_are_reported_to_llm(self):
         for status, ids in (("already_applied", ["yf"]), ("model_not_ready", [])):
@@ -533,6 +639,29 @@ class AppearancePipelineTests(unittest.IsolatedAsyncioTestCase):
         result = await request_appearance(disconnected, scope, "reset")
         self.assertEqual(result["status"], "timeout")
         self.assertIsNone(result["active_ids"])
+
+    async def test_playback_batch_uses_first_audio_and_validates_individual_results(self):
+        scope = {"client_uid": "playback", "conversation_id": "chat", "turn_id": "turn",
+                 "model_id": "/alexia", "speaker_id": "playback"}
+        commands = ["set:outfit.pajama_hood_up", "set:eyes.right_purple"]
+        sent = []
+
+        async def play(raw):
+            packet = json.loads(raw)
+            sent.append(packet)
+            for action, ids in zip(packet["playback_appearance"], [["yf"], ["yf", "yjys1"]]):
+                message_handler.handle_message("playback", {
+                    **action, "type": "appearance-result", "request_id": action["action_id"],
+                    "status": "applied", "active_ids": ids,
+                })
+
+        results = await request_on_playback(play, scope, commands, {"type": "audio", "audio": "sample"})
+        self.assertEqual(len(sent), 1)
+        self.assertEqual([result["requested_action"] for result in results], commands)
+        self.assertEqual([result["status"] for result in results], ["applied", "applied"])
+        results = await request_on_playback(play, scope, commands, {"type": "audio", "audio": None})
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(all(result["status"] == "rejected" for result in results))
 
     async def test_timeout_reaches_llm_as_unknown_and_cannot_emit_success(self):
         context = self.make_context(["[appearance:set:outfit.pajama_hood_up]"])

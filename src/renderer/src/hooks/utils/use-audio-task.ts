@@ -15,6 +15,7 @@ import { useLive2DExpression } from '@/hooks/canvas/use-live2d-expression';
 import * as LAppDefine from '@cubismsdksamples/lappdefine';
 
 interface AudioTaskOptions {
+  onAppearancePlayback?: (playing: boolean) => void
   audioBase64: string
   volumes: number[]
   sliceLength: number
@@ -72,6 +73,7 @@ export const useAudioTask = () => {
 
     // Skip if already interrupted
     if (currentAiState === 'interrupted') {
+      options.onAppearancePlayback?.(false);
       console.warn('Audio playback blocked by interruption state.');
       resolve();
       return;
@@ -131,6 +133,7 @@ export const useAudioTask = () => {
         let isFinished = false;
 
         const cleanup = () => {
+          options.onAppearancePlayback?.(false);
           audioManager.clearCurrentAudio(audio);
           if (!isFinished) {
             isFinished = true;
@@ -140,6 +143,12 @@ export const useAudioTask = () => {
 
         // Enhance lip sync sensitivity
         const lipSyncScale = 2.0;
+
+        audio.addEventListener('playing', () => {
+          if (!isFinished && !audio.paused && stateRef.current.aiState !== 'interrupted') {
+            options.onAppearancePlayback?.(true);
+          }
+        }, { once: true });
 
         audio.addEventListener('canplaythrough', () => {
           // Check for interruption before playback
@@ -193,6 +202,7 @@ export const useAudioTask = () => {
         resolve();
       }
     } catch (error) {
+      options.onAppearancePlayback?.(false);
       console.error('Audio playback setup error:', error);
       toaster.create({
         title: `${t('error.audioPlayback')}: ${error}`,
@@ -230,6 +240,7 @@ export const useAudioTask = () => {
     const { aiState: currentState } = stateRef.current;
 
     if (currentState === 'interrupted') {
+      options.onAppearancePlayback?.(false);
       console.log('Skipping audio task due to interrupted state');
       return;
     }

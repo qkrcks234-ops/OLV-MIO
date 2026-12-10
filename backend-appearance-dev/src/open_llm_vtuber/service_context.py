@@ -66,6 +66,7 @@ class ServiceContext:
 
         # the system prompt is a combination of the persona prompt and live2d expression prompt
         self.system_prompt: str = None
+        self.managed_ollama = None
 
         # Store the generated MCP prompt string (if MCP enabled)
         self.mcp_prompt: str = ""
@@ -307,6 +308,7 @@ class ServiceContext:
                 agent_settings=agent_config.agent_settings.model_dump(),
                 llm_configs=agent_config.llm_configs.model_dump(),
                 system_prompt=system_prompt,
+                managed_ollama=self.managed_ollama,
                 live2d_model=self.live2d_model,
                 tts_preprocessor_config=self.character_config.tts_preprocessor_config,
                 character_avatar=avatar,

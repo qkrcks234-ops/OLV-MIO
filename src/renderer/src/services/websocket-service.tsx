@@ -6,13 +6,36 @@ import { ModelInfo } from '@/context/live2d-config-context';
 import { HistoryInfo } from '@/context/websocket-context';
 import { ConfigFile } from '@/context/character-config-context';
 import { toaster } from '@/components/ui/toaster';
-import { AppearanceConversation } from './appearance-conversation';
+import { AppearanceConversation, type ConversationMessage } from './appearance-conversation';
 import { applyAppearanceAction, getRenderedAppearanceIds } from '@cubismsdksamples/lappappearancestudio';
 
 export interface DisplayText {
   text: string;
   name: string;
   avatar: string;
+}
+
+export interface LlmModelStatus {
+  selected: string;
+  target: string | null;
+  phase: 'loading' | 'ready' | 'error';
+  ready: boolean;
+  resident: boolean | null;
+  error: string | null;
+  contextLength: number | null;
+  catalogError: string | null;
+  runningError: string | null;
+  selectionMissing: boolean;
+  runningModels: { id: string; runtime: string; contextLength: number | null }[];
+  models: {
+    id: string;
+    label: string;
+    available: boolean;
+    thinking: 'disabled' | 'default' | 'unsupported';
+    tools: boolean;
+    vision: boolean;
+    configuredContextLength: number | null;
+  }[];
 }
 
 interface BackgroundFile {
@@ -63,6 +86,7 @@ export interface Actions {
 }
 
 export interface MessageEvent {
+  selected?: string;
   tool_id: any;
   tool_name: any;
   name: any;
@@ -91,6 +115,7 @@ export interface MessageEvent {
   client_uid?: string;
   forwarded?: boolean;
   appearance_request_id?: string;
+  onAppearancePlayback?: (playing: boolean) => void;
   display_text?: DisplayText;
   live2d_model?: string;
   browser_view?: {
@@ -128,6 +153,7 @@ class WebSocketService {
 
   private appearance = new AppearanceConversation();
   private appearanceModelUrl?: string;
+  private llmStatus?: LlmModelStatus;
 
   private messageSubject = new Subject<MessageEvent>();
 
@@ -167,6 +193,7 @@ class WebSocketService {
       this.appearance.resetConnection();
       const socket = new WebSocket(url);
       this.ws = socket;
+      this.llmStatus = undefined;
       this.currentState = 'CONNECTING';
       this.stateSubject.next('CONNECTING');
 
@@ -181,20 +208,28 @@ class WebSocketService {
         if (this.ws !== socket) return;
         try {
           const message = JSON.parse(event.data);
-          if (message.type === 'appearance' && 'action_id' in message) {
-            void this.appearance.receiveAction(
-              message,
-              (action, model, isCurrent) => applyAppearanceAction(
-                action, model, this.appearanceModelUrl, () => isCurrent()
-                  && this.ws === socket && socket.readyState === WebSocket.OPEN,
-              ),
-              getRenderedAppearanceIds,
-            ).then((result) => {
-              if (result && this.ws === socket && socket.readyState === WebSocket.OPEN) {
-                socket.send(JSON.stringify(result));
+          if (message.type === 'llm-models') this.llmStatus = message;
+          if (message.type === 'appearance') return;
+          if (message.type === 'audio' && Array.isArray(message.playback_appearance)) {
+            if (!message.audio || message.forwarded) return;
+            const actions: ConversationMessage[] = message.playback_appearance;
+            message.onAppearancePlayback = this.appearance.bindPlayback(message, (playing) => {
+              const seen = new Set<string>();
+              for (const action of actions) {
+                if (!action?.action_id || seen.has(action.action_id)) continue;
+                seen.add(action.action_id);
+                void this.appearance.receiveAction(action, (command, model, current) => (
+                  playing ? applyAppearanceAction(command, model, this.appearanceModelUrl,
+                    () => current() && this.ws === socket && socket.readyState === WebSocket.OPEN)
+                    : Promise.resolve({ status: 'rejected', active_ids: getRenderedAppearanceIds() })
+                ), getRenderedAppearanceIds).then(result => {
+                  if (result && this.ws === socket && socket.readyState === WebSocket.OPEN) {
+                    socket.send(JSON.stringify(result));
+                  }
+                }).catch(error => console.warn('Could not send appearance result', error));
               }
-            }).catch((error: unknown) => console.warn('Could not send appearance result', error));
-            return;
+            });
+            if (!message.onAppearancePlayback) return;
           }
           if (this.appearance.accept(message)) this.messageSubject.next(message);
         } catch (error) {
@@ -228,6 +263,9 @@ class WebSocketService {
   }
 
   sendMessage(message: object) {
+    const { type } = message as { type?: string };
+    if (type && this.conversationBlocked() && ['text-input', 'ai-speak-signal', 'mic-audio-data',
+      'mic-audio-end', 'raw-audio-data'].includes(type)) return;
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(this.appearance.outgoing(message)));
     } else {
@@ -238,6 +276,10 @@ class WebSocketService {
         duration: 2000,
       });
     }
+  }
+
+  conversationBlocked(): boolean {
+    return !!this.llmStatus && (this.llmStatus.phase === 'loading' || !this.llmStatus.ready);
   }
 
   onMessage(callback: (message: MessageEvent) => void) {

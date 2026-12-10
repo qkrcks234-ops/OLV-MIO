@@ -1,5 +1,7 @@
 /* eslint-disable no-shadow */
 import { app, ipcMain, globalShortcut, desktopCapturer } from "electron";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { electronApp, optimizer } from "@electron-toolkit/utils";
 import { WindowManager } from "./window-manager";
 import { MenuManager } from "./menu-manager";
@@ -10,6 +12,29 @@ let isQuitting = false;
 
 function setupIPC(): void {
   ipcMain.handle("get-platform", () => process.platform);
+
+  ipcMain.handle("mio:llm-models", async (event, refresh: boolean, model?: string) => {
+    const contents = windowManager.getWindow()?.webContents;
+    const frame = event.senderFrame;
+    const appPage = pathToFileURL(join(__dirname, "../renderer/index.html")).href;
+    if (!contents || event.sender !== contents || !frame || frame !== contents.mainFrame ||
+        frame.url.split(/[?#]/, 1)[0] !== appPage ||
+        typeof refresh !== "boolean" || (model !== undefined && typeof model !== "string")) {
+      throw new Error("Invalid model settings request");
+    }
+    const endpoint = new URL("http://127.0.0.1:12394/api/mio/llm-models");
+    if (refresh) endpoint.searchParams.set("refresh", "true");
+    const response = await fetch(endpoint, {
+      ...(model === undefined ? {} : {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model }),
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    });
+    return { ok: response.ok, data: await response.json() };
+  });
 
   ipcMain.on("set-ignore-mouse-events", (_event, ignore: boolean) => {
     const window = windowManager.getWindow();

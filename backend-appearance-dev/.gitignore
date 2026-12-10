@@ -77,5 +77,7 @@ mcp_servers.json
 
 .vscode/
 mio_file_roots.json
+mio_llm_selection.json
+mio_llm_selection.tmp
 
 .pytest_cache/

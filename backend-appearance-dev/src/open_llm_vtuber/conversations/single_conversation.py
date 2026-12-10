@@ -18,12 +18,13 @@ from .conversation_utils import (
 )
 from .types import WebSocketSend
 from .tts_manager import TTSTaskManager
-from .appearance_feedback import SUCCESS, matches_appearance, request_appearance
+from .fixed_voice import APPEARANCE_CUE, appearance_voice
+from .appearance_feedback import SUCCESS, matches_appearance, request_appearance, request_on_playback
 from ..chat_history_manager import store_message
 from ..service_context import ServiceContext
 
 # Import necessary types from agent outputs
-from ..agent.output_types import SentenceOutput, AudioOutput
+from ..agent.output_types import SentenceOutput, AudioOutput, DisplayText
 
 
 async def process_single_conversation(
@@ -36,6 +37,7 @@ async def process_single_conversation(
     metadata: Optional[Dict[str, Any]] = None,
     appearance_request_id: Optional[str] = None,
     appearance_feedback: bool = False,
+    playback_appearance: bool = False,
 ) -> str:
     """Process a single-user conversation turn
 
@@ -174,10 +176,20 @@ async def process_single_conversation(
                 tool_result = None
                 if commands:
                     results = []
-                    for command in commands:
+                    if playback_appearance:
+                        cue = APPEARANCE_CUE
+                        display = DisplayText(cue, context.character_config.character_name, context.character_config.avatar)
+                        audio = await appearance_voice.payload(display, context.tts_engine, tts_manager.synthesize_payload)
                         if not still_current():
                             return ""
-                        results.append(await request_appearance(websocket_send, appearance_scope, command))
+                        results = await request_on_playback(websocket_send, appearance_scope, commands, audio)
+                        if audio.get("audio"):
+                            full_response += cue + " "
+                    else:
+                        for command in commands:
+                            if not still_current():
+                                return ""
+                            results.append(await request_appearance(websocket_send, appearance_scope, command))
                     if not still_current():
                         return ""
                     await websocket_send(json.dumps({
@@ -199,7 +211,8 @@ async def process_single_conversation(
                         "all_requested_changes_confirmed": verified,
                     }
                 if (tool_result or batch_input.metadata.get("verified_lookup")
-                        or batch_input.metadata.get("appearance_lookup_reply")):
+                        or batch_input.metadata.get("appearance_lookup_reply")
+                        or batch_input.metadata.get("appearance_required")):
                     output_stream = agent_at_start.finalize_appearance(batch_input, tool_result)
                 if output_stream:
                     async for output in output_stream:

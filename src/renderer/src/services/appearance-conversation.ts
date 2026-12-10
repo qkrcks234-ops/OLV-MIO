@@ -3,7 +3,7 @@ import type { AppearanceResult } from '@cubismsdksamples/lappappearancestudio';
 const scopeFields = ['conversation_id', 'turn_id', 'model_id', 'speaker_id'] as const;
 type ScopeField = typeof scopeFields[number];
 
-interface ConversationMessage extends Partial<Record<ScopeField, string>> {
+export interface ConversationMessage extends Partial<Record<ScopeField, string>> {
   type: string;
   text?: string;
   appearance_request_id?: string;
@@ -23,12 +23,14 @@ export class AppearanceConversation {
   private confUid?: string;
   private requestId?: string;
   private started = false;
+  private playbackClaimed = false;
   private scope?: ConversationMessage;
   private readonly results = new Map<string, { action: string; result: Promise<AppearanceResult> }>();
 
   private invalidate(): void {
     this.requestId = undefined;
     this.started = false;
+    this.playbackClaimed = false;
     this.scope = undefined;
     this.results.clear();
   }
@@ -48,7 +50,7 @@ export class AppearanceConversation {
       case 'ai-speak-signal':
         this.invalidate();
         this.requestId = String(++this.sequence);
-        return { ...message, appearance_request_id: this.requestId, appearance_feedback: true };
+        return { ...message, appearance_request_id: this.requestId, appearance_feedback: true, playback_appearance: true };
       case 'interrupt-signal':
       case 'switch-config':
       case 'fetch-and-set-history':
@@ -93,6 +95,21 @@ export class AppearanceConversation {
         return matches && this.started && (!!message.action_id || !this.scope?.turn_id);
     }
     return true;
+  }
+
+  public bindPlayback(packet: ConversationMessage, settle: (playing: boolean) => void) {
+    const scope = this.scope;
+    if (!scope || !this.started || this.playbackClaimed || packet.forwarded
+        || !scope.turn_id || scopeFields.some(field => packet[field] !== scope[field])
+        || packet.appearance_request_id !== this.requestId
+        || packet.client_uid !== this.clientUid || packet.conf_uid !== this.confUid) return undefined;
+    this.playbackClaimed = true;
+    let settled = false;
+    return (playing: boolean) => {
+      if (settled || scope !== this.scope) return;
+      settled = true;
+      settle(playing);
+    };
   }
 
   public async receiveAction(

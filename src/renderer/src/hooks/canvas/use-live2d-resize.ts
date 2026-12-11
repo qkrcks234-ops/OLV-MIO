@@ -6,6 +6,7 @@ import { ModelInfo } from '@/context/live2d-config-context';
 import { LAppDelegate } from '../../../WebSDK/src/lappdelegate';
 import { LAppLive2DManager } from '../../../WebSDK/src/lapplive2dmanager';
 import { useMode } from '@/context/mode-context';
+import { logger } from '@/utils/logger';
 
 // Constants for model scaling behavior
 const MIN_SCALE = 0.1;
@@ -35,7 +36,7 @@ export const applyScale = (scale: number) => {
     // @ts-ignore
     model._modelMatrix.scale(scale, scale);
   } catch (error) {
-    console.debug('Model not ready for scaling yet');
+    logger.debug('Model not ready for scaling yet');
   }
 };
 

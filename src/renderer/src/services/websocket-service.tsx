@@ -1,7 +1,5 @@
-/* eslint-disable global-require */
-/* eslint-disable @typescript-eslint/no-var-requires */
-/* eslint-disable no-use-before-define */
 import { Subject } from 'rxjs';
+import i18next from 'i18next';
 import { ModelInfo } from '@/context/live2d-config-context';
 import { HistoryInfo } from '@/context/websocket-context';
 import { ConfigFile } from '@/context/character-config-context';
@@ -94,16 +92,7 @@ export interface MessageEvent {
   };
 }
 
-// Get translation function for error messages
-const getTranslation = () => {
-  try {
-    const i18next = require('i18next').default;
-    return i18next.t.bind(i18next);
-  } catch (e) {
-    // Fallback if i18next is not available
-    return (key: string) => key;
-  }
-};
+const translate = (key: string): string => i18next.t(key);
 
 class WebSocketService {
   private static instance: WebSocketService;
@@ -139,10 +128,7 @@ class WebSocketService {
   }
 
   connect(url: string) {
-    if (this.ws?.readyState === WebSocket.CONNECTING ||
-        this.ws?.readyState === WebSocket.OPEN) {
-      this.disconnect();
-    }
+    this.disconnect();
 
     try {
       this.ws = new WebSocket(url);
@@ -162,7 +148,7 @@ class WebSocketService {
         } catch (error) {
           console.error('Failed to parse WebSocket message:', error);
           toaster.create({
-            title: `${getTranslation()('error.failedParseWebSocket')}: ${error}`,
+            title: `${translate('error.failedParseWebSocket')}: ${error}`,
             type: "error",
             duration: 2000,
           });
@@ -189,9 +175,9 @@ class WebSocketService {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(message));
     } else {
-      console.warn('WebSocket is not open. Unable to send message:', message);
+      console.warn('WebSocket is not open. Unable to send message of type:', (message as { type?: string }).type);
       toaster.create({
-        title: getTranslation()('error.websocketNotOpen'),
+        title: translate('error.websocketNotOpen'),
         type: 'error',
         duration: 2000,
       });
@@ -207,8 +193,18 @@ class WebSocketService {
   }
 
   disconnect() {
-    this.ws?.close();
+    const { ws } = this;
+    if (!ws) return;
+    // Detach handlers first: the old socket's late 'close' event must not
+    // overwrite the state of a newer connection.
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onclose = null;
+    ws.onerror = null;
+    ws.close();
     this.ws = null;
+    this.currentState = 'CLOSED';
+    this.stateSubject.next('CLOSED');
   }
 
   getCurrentState() {

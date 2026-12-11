@@ -1,7 +1,5 @@
-/* eslint-disable react/jsx-no-constructed-context-values */
-import React, { useContext, useCallback } from 'react';
+import React, { useContext } from 'react';
 import { wsService } from '@/services/websocket-service';
-import { useLocalStorage } from '@/hooks/utils/use-local-storage';
 
 const DEFAULT_WS_URL = 'ws://127.0.0.1:12393/client-ws';
 const DEFAULT_BASE_URL = 'http://127.0.0.1:12393';
@@ -46,28 +44,3 @@ export function useWebSocket() {
 
 export const defaultWsUrl = DEFAULT_WS_URL;
 export const defaultBaseUrl = DEFAULT_BASE_URL;
-
-export function WebSocketProvider({ children }: { children: React.ReactNode }) {
-  const [wsUrl, setWsUrl] = useLocalStorage('wsUrl', DEFAULT_WS_URL);
-  const [baseUrl, setBaseUrl] = useLocalStorage('baseUrl', DEFAULT_BASE_URL);
-  const handleSetWsUrl = useCallback((url: string) => {
-    setWsUrl(url);
-    wsService.connect(url);
-  }, [setWsUrl]);
-
-  const value = {
-    sendMessage: wsService.sendMessage.bind(wsService),
-    wsState: 'CLOSED',
-    reconnect: () => wsService.connect(wsUrl),
-    wsUrl,
-    setWsUrl: handleSetWsUrl,
-    baseUrl,
-    setBaseUrl,
-  };
-
-  return (
-    <WebSocketContext.Provider value={value}>
-      {children}
-    </WebSocketContext.Provider>
-  );
-}

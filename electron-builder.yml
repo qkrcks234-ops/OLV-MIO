@@ -1,4 +1,4 @@
-appId: com.electron.app
+appId: com.olvmio.app
 productName: open-llm-vtuber-electron
 directories:
   buildResources: resources
@@ -29,7 +29,6 @@ mac:
   target:
     - target: dmg
       arch: [x64, arm64]
-  entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     - NSCameraUsageDescription: Application requests access to the device's camera.
     - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
@@ -53,5 +52,3 @@ publish:
   provider: github
   releaseType: release
   publishAutoUpdate: false
-electronDownload:
-  mirror: https://npmmirror.com/mirrors/electron/

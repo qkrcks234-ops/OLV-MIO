@@ -82,12 +82,24 @@ export class LAppWavFileHandler {
           (goalOffset - this._sampleOffset))
     );
 
-    this._lastRms = rms;
+    this._lastRms = Math.min(this._maxRms, rms * this._rmsScale);
     this._sampleOffset = goalOffset;
     return true;
   }
 
-  public start(filePath: string): void {
+  /**
+   * Scale applied to the measured RMS (lip sync sensitivity), clamped to maxRms.
+   */
+  public setRmsScale(scale: number, maxRms = 2.0): void {
+    this._rmsScale = scale;
+    this._maxRms = maxRms;
+  }
+
+  /**
+   * Accepts either a URL to fetch or WAV bytes already in memory,
+   * so callers holding decoded audio don't have to fetch it a second time.
+   */
+  public start(filePath: string | ArrayBuffer): void {
     // サンプル位参照位置を初期化
     this._sampleOffset = 0;
     this._userTimeSeconds = 0.0;
@@ -102,7 +114,7 @@ export class LAppWavFileHandler {
     return this._lastRms;
   }
 
-  public loadWavFile(filePath: string): Promise<boolean> {
+  public loadWavFile(filePath: string | ArrayBuffer): Promise<boolean> {
     return new Promise((resolveValue) => {
       let ret = false;
 
@@ -112,6 +124,9 @@ export class LAppWavFileHandler {
 
       // ファイルロード
       const asyncFileLoad = async () => {
+        if (typeof filePath !== 'string') {
+          return filePath;
+        }
         return fetch(filePath).then((responce) => {
           return responce.arrayBuffer();
         });
@@ -135,7 +150,7 @@ export class LAppWavFileHandler {
         }
 
         // ファイル名
-        this._wavFileInfo._fileName = filePath;
+        this._wavFileInfo._fileName = typeof filePath === 'string' ? filePath : '<memory>';
 
         try {
           // シグネチャ "RIFF"
@@ -316,6 +331,8 @@ export class LAppWavFileHandler {
   _pcmData: Array<Float32Array>;
   _userTimeSeconds: number;
   _lastRms: number;
+  _rmsScale = 1.0;
+  _maxRms = Number.POSITIVE_INFINITY;
   _sampleOffset: number;
   _wavFileInfo: WavFileInfo;
   _byteReader: ByteReader;

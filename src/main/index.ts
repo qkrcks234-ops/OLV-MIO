@@ -1,5 +1,6 @@
-/* eslint-disable no-shadow */
-import { app, ipcMain, globalShortcut, desktopCapturer } from "electron";
+import {
+  app, ipcMain, globalShortcut, desktopCapturer, WebContents,
+} from "electron";
 import { electronApp, optimizer } from "@electron-toolkit/utils";
 import { WindowManager } from "./window-manager";
 import { MenuManager } from "./menu-manager";
@@ -8,18 +9,19 @@ let windowManager: WindowManager;
 let menuManager: MenuManager;
 let isQuitting = false;
 
+const APP_ID = "com.olvmio.app";
+
+/** Only the app's own page may use the microphone/camera/screen. */
+function isAppContents(contents: WebContents | null): boolean {
+  const window = windowManager?.getWindow();
+  return !!window && !!contents && contents.id === window.webContents.id;
+}
+
 function setupIPC(): void {
   ipcMain.handle("get-platform", () => process.platform);
 
   ipcMain.on("set-ignore-mouse-events", (_event, ignore: boolean) => {
-    const window = windowManager.getWindow();
-    if (window) {
-      windowManager.setIgnoreMouseEvents(ignore);
-    }
-  });
-
-  ipcMain.on("get-current-mode", (event) => {
-    event.returnValue = windowManager.getCurrentMode();
+    windowManager.setIgnoreMouseEvents(ignore);
   });
 
   ipcMain.on("pre-mode-changed", (_event, newMode) => {
@@ -33,10 +35,7 @@ function setupIPC(): void {
   });
 
   ipcMain.on("window-maximize", () => {
-    const window = windowManager.getWindow();
-    if (window) {
-      windowManager.maximizeWindow();
-    }
+    windowManager.maximizeWindow();
   });
 
   ipcMain.on("window-close", () => {
@@ -57,24 +56,22 @@ function setupIPC(): void {
     },
   );
 
-  ipcMain.handle("get-config-files", () => {
-    const configFiles = JSON.parse(localStorage.getItem("configFiles") || "[]");
-    menuManager.updateConfigFiles(configFiles);
-    return configFiles;
-  });
-
   ipcMain.on("update-config-files", (_event, files) => {
     menuManager.updateConfigFiles(files);
   });
 
   ipcMain.handle('get-screen-capture', async () => {
     const sources = await desktopCapturer.getSources({ types: ['screen'] });
+    if (sources.length === 0) {
+      throw new Error('No screen source available for capture');
+    }
     return sources[0].id;
   });
 }
 
 app.whenReady().then(() => {
-  electronApp.setAppUserModelId("com.electron");
+  // Must match appId in electron-builder.yml (Windows notifications / taskbar grouping).
+  electronApp.setAppUserModelId(APP_ID);
 
   windowManager = new WindowManager();
   menuManager = new MenuManager((mode) => windowManager.setWindowMode(mode));
@@ -96,19 +93,6 @@ app.whenReady().then(() => {
     return false;
   });
 
-  // if (process.env.NODE_ENV === "development") {
-  //   globalShortcut.register("F12", () => {
-  //     const window = windowManager.getWindow();
-  //     if (!window) return;
-
-  //     if (window.webContents.isDevToolsOpened()) {
-  //       window.webContents.closeDevTools();
-  //     } else {
-  //       window.webContents.openDevTools();
-  //     }
-  //   });
-  // }
-
   setupIPC();
 
   app.on("activate", () => {
@@ -124,11 +108,7 @@ app.whenReady().then(() => {
 
   app.on('web-contents-created', (_, contents) => {
     contents.session.setPermissionRequestHandler((webContents, permission, callback) => {
-      if (permission === 'media') {
-        callback(true);
-      } else {
-        callback(false);
-      }
+      callback(permission === 'media' && isAppContents(webContents));
     });
   });
 });

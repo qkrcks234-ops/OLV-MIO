@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { ModelInfo } from '@/context/live2d-config-context';
+import { logger } from '@/utils/logger';
 
 /**
  * Custom hook for handling Live2D model expressions
@@ -28,7 +29,7 @@ export const useLive2DExpression = () => {
         }
       }
       if (logMessage) {
-        console.log(logMessage);
+        logger.log(logMessage);
       }
     } catch (error) {
       console.error('Failed to set expression:', error);
@@ -50,7 +51,7 @@ export const useLive2DExpression = () => {
       // Check if model is loaded and has expressions
       const model = lappAdapter.getModel();
       if (!model || !model._modelSetting) {
-        console.log('Model or model settings not loaded yet, skipping expression reset');
+        logger.log('Model or model settings not loaded yet, skipping expression reset');
         return;
       }
 
@@ -75,7 +76,7 @@ export const useLive2DExpression = () => {
         }
       }
     } catch (error) {
-      console.log('Failed to reset expression:', error);
+      logger.log('Failed to reset expression:', error);
     }
   }, [setExpression]);
 

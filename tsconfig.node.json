@@ -30,6 +30,10 @@
     // "noImplicitOverride": false
   },
   "include": [
-    "vite.config.ts"
+    "vite.config.mts",
+    "electron.vite.config.ts",
+    "vite.shared.ts",
+    "src/main/**/*.ts",
+    "src/preload/**/*.ts"
   ]
 }

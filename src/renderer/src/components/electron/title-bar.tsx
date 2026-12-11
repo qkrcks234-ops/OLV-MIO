@@ -19,12 +19,13 @@ function TitleBar(): JSX.Element {
       setIsFullScreen(fullScreen);
     };
 
-    window.electron?.ipcRenderer.on('window-maximized-change', handleMaximizeChange);
-    window.electron?.ipcRenderer.on('window-fullscreen-change', handleFullScreenChange);
+    const ipc = window.electron?.ipcRenderer;
+    const offMaximize = ipc?.on('window-maximized-change', handleMaximizeChange);
+    const offFullScreen = ipc?.on('window-fullscreen-change', handleFullScreenChange);
 
     return () => {
-      window.electron?.ipcRenderer.removeAllListeners('window-maximized-change');
-      window.electron?.ipcRenderer.removeAllListeners('window-fullscreen-change');
+      offMaximize?.();
+      offFullScreen?.();
     };
   }, []);
 

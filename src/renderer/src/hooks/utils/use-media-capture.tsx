@@ -11,6 +11,7 @@ import {
   IMAGE_MAX_WIDTH_KEY,
   DEFAULT_IMAGE_MAX_WIDTH,
 } from '@/hooks/sidebar/setting/use-general-settings';
+import { logger } from '@/utils/logger';
 
 // Add type definition for ImageCapture
 declare class ImageCapture {
@@ -125,7 +126,7 @@ export function useMediaCapture() {
       }
     }
 
-    console.log("images: ", images);
+    logger.log("images: ", images);
 
     return images;
   }, [cameraStream, screenStream, captureFrame]);

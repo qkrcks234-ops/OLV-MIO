@@ -1,22 +1,15 @@
 name: Release
 
-permissions:
-  contents: write
-  pages: write
-  id-token: write
-
+# Releases are cut by pushing a version tag (e.g. `git tag v1.2.2 && git push origin v1.2.2`)
+# or by running the workflow manually, instead of on every push to main.
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-    paths-ignore:
-      - '**.md'
-      - '**.spec.js'
-      - '.idea'
-      - '.gitignore'
-      - '.github/**'
-      - '!.github/workflows/release.yml'
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -24,146 +17,63 @@ concurrency:
 
 defaults:
   run:
-    shell: 'bash'
+    shell: bash
 
 env:
-  NODE_NO_WARNINGS: 1
   npm_config_audit: false
   npm_config_fund: false
 
 jobs:
-  draft:
-    runs-on: ubuntu-latest
-    outputs:
-      release-note: ${{ steps.release-note.outputs.release-note }}
-      version: ${{ steps.version.outputs.build-version }}
+  check:
+    uses: ./.github/workflows/check.yml
 
-    steps:
-      - uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-node@v3
-        with:
-          node-version: 20
-          cache: 'npm'
-
-      - name: Get last git tag
-        id: tag
-        run: echo "last-tag=$(git describe --tags --abbrev=0 || git rev-list --max-parents=0 ${{github.ref}})" >> $GITHUB_OUTPUT
-
-      - name: Generate release notes
-        id: release-note
-        run: |
-          RELEASE_NOTES=$(git log $(git describe --tags --abbrev=0)..HEAD --oneline)
-          RELEASE_NOTES="${RELEASE_NOTES//'%'/'%25'}"
-          RELEASE_NOTES="${RELEASE_NOTES//$'\n'/'%0A'}"
-          RELEASE_NOTES="${RELEASE_NOTES//$'\r'/'%0D'}"
-          echo "release-note=$RELEASE_NOTES" >> $GITHUB_OUTPUT
-
-      - name: Get version from current date
-        id: version
-        run: |
-          VERSION=$(node -e "console.log(require('./package.json').version)")
-          echo "build-version=$VERSION" >> $GITHUB_OUTPUT
-
-      - name: Waiting on All checks
-        uses: lewagon/wait-on-check-action@v0.2
-        with:
-          ref: ${{ github.ref }}
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          running-workflow-name: 'draft'
-
-      - name: Delete outdated drafts
-        uses: hugo19941994/delete-draft-releases@v1.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create Release Draft
-        uses: softprops/action-gh-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          prerelease: true
-          draft: true
-          tag_name: v${{ steps.version.outputs.build-version }}
-          name: v${{ steps.version.outputs.build-version }}
-          body: "Release v${{ steps.version.outputs.build-version }}"
-
-  upload_artifacts:
-    needs: [draft]
-    if: ${{ !contains(github.event.head_commit.message, '[skip]') }}
-    
+  release:
+    needs: [check]
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: 'npm'
+          cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
-      # The easiest way to transfer release notes to a compiled application is create `release-notes.md` in the build resources.
-      # See https://github.com/electron-userland/electron-builder/issues/1511#issuecomment-310160119
-      - name: Create build resources directory
-        run: mkdir -p resources
-
+      # electron-builder picks up release-notes.md from the build resources directory.
       - name: Prepare release notes
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)
+          git log "${PREV_TAG}..HEAD" --oneline > resources/release-notes.md
+
+      - name: Build and publish
         env:
-          RELEASE_NOTE: ${{ needs.draft.outputs.release-note }}
-        run: echo "$RELEASE_NOTE" >> ./resources/release-notes.md
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm run build
+          npx electron-builder --config electron-builder.yml --publish always
 
-      # If building a release for macos, need to do notarization.
-      # - name: Prepare for app notarization
-      #   if: startsWith(matrix.os, 'macos')
-      #   # Import Apple API key for app notarization on macOS
-      #   run: |
-      #     mkdir -p ~/private_keys/
-      #     echo '${{ secrets.apple_api_key }}' > ~/private_keys/AuthKey_${{ secrets.api_key_id }}.p8
-
-      # If releasing Linux app to Snapcraft, install and sign in.
-      # - name: Install Snapcraft
-      #   uses: samuelmeuli/action-snapcraft@v1
-      #   # Only install Snapcraft on Ubuntu
-      #   if: startsWith(matrix.os, 'ubuntu')
-      #   with:
-      #     # Log in to Snap Store
-      #     snapcraft_token: ${{ secrets.snapcraft_token }}
-
-      # Compile app and upload artifacts
-      - name: Compile & release Electron app
-        uses: samuelmeuli/action-electron-builder@v1
-        env:
-          VITE_APP_VERSION: ${{ needs.draft.outputs.version }}
-        with:
-          build_script_name: build
-          args: --config electron-builder.yml
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          release: true
-          max_attempts: 3
-
-  build_web:
-    needs: [draft]
+  deploy_web:
+    needs: [check]
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: 'npm'
+          cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build web target
         run: npm run build:web

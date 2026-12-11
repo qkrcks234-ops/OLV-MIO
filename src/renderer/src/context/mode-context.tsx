@@ -28,7 +28,7 @@ export const ModeProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // Electron-specific mode change
     if (isElectron && window.api) {
-      (window.api as any).setMode(newMode);
+      window.api.setMode(newMode);
     } else {
       setModeState(newMode);
     }
@@ -58,14 +58,13 @@ export const ModeProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
 
       // Listen for pre-mode-changed and mode-changed events
-      window.electron.ipcRenderer.on('pre-mode-changed', handlePreModeChange);
-      window.electron.ipcRenderer.on('mode-changed', handleModeChanged);
+      // removeListener can't match handlers across contextBridge; use the returned unsubscribers.
+      const offPreModeChange = window.electron.ipcRenderer.on('pre-mode-changed', handlePreModeChange);
+      const offModeChanged = window.electron.ipcRenderer.on('mode-changed', handleModeChanged);
 
       return () => {
-        if (window.electron) {
-          window.electron.ipcRenderer.removeListener('pre-mode-changed', handlePreModeChange);
-          window.electron.ipcRenderer.removeListener('mode-changed', handleModeChanged);
-        }
+        offPreModeChange();
+        offModeChanged();
       };
     }
     return undefined;

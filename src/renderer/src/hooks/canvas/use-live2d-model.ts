@@ -10,6 +10,7 @@ import { updateModelConfig } from '../../../WebSDK/src/lappdefine';
 import { LAppDelegate } from '../../../WebSDK/src/lappdelegate';
 import { initializeLive2D } from '@cubismsdksamples/main';
 import { useMode } from '@/context/mode-context';
+import { logger } from '@/utils/logger';
 
 interface UseLive2DModelProps {
   modelInfo: ModelInfo | undefined;
@@ -422,9 +423,9 @@ export const useLive2DModel = ({
       }
 
       try {
-        console.log(`Playing motion: group="${motionGroup}", index=${motionIndex}, priority=${priority}`);
+        logger.log(`Playing motion: group="${motionGroup}", index=${motionIndex}, priority=${priority}`);
         const result = model.startMotion(motionGroup, motionIndex, priority);
-        console.log('Motion start result:', result);
+        logger.log('Motion start result:', result);
         return result;
       } catch (error) {
         console.error('Error playing motion:', error);
@@ -446,9 +447,9 @@ export const useLive2DModel = ({
       }
 
       try {
-        console.log(`Playing random motion from group: "${motionGroup}", priority=${priority}`);
+        logger.log(`Playing random motion from group: "${motionGroup}", priority=${priority}`);
         const result = model.startRandomMotion(motionGroup, priority);
-        console.log('Random motion start result:', result);
+        logger.log('Random motion start result:', result);
         return result;
       } catch (error) {
         console.error('Error playing random motion:', error);
@@ -490,7 +491,7 @@ export const useLive2DModel = ({
           }
         }
         
-        console.log('Available motion groups:', motionGroups);
+        logger.log('Available motion groups:', motionGroups);
         return motionGroups;
       } catch (error) {
         console.error('Error getting motion info:', error);
@@ -505,7 +506,7 @@ export const useLive2DModel = ({
       getMotionInfo,
       // Helper functions
       help: () => {
-        console.log(`
+        logger.log(`
 Live2D Motion Debug Functions:
 - Live2DDebug.getMotionInfo() - Get all available motion groups and their motions
 - Live2DDebug.playMotion(group, index, priority) - Play specific motion
@@ -520,8 +521,8 @@ Live2DDebug.playRandomMotion("")  // Play random motion from default group
       }
     };
 
-    console.log('Live2D Debug functions exposed to window.Live2DDebug');
-    console.log('Type Live2DDebug.help() for usage information');
+    logger.log('Live2D Debug functions exposed to window.Live2DDebug');
+    logger.log('Type Live2DDebug.help() for usage information');
 
     // Cleanup function
     return () => {

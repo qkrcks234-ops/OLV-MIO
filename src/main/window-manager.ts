@@ -6,6 +6,16 @@ import { is } from '@electron-toolkit/utils';
 
 const isMac = process.platform === 'darwin';
 
+/** Links opened from the page go to the system browser, but only for web URLs. */
+function isSafeExternalUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export class WindowManager {
   private window: BrowserWindow | null = null;
 
@@ -68,9 +78,9 @@ export class WindowManager {
       ...(isMac ? { titleBarStyle: 'hiddenInset' } : {}),
       webPreferences: {
         preload: join(__dirname, '../preload/index.js'),
-        sandbox: false,
+        sandbox: true,
         contextIsolation: true,
-        nodeIntegration: true,
+        nodeIntegration: false,
       },
       hasShadow: false,
       paintWhenInitiallyHidden: true,
@@ -111,18 +121,21 @@ export class WindowManager {
     });
 
     this.window.on('resize', () => {
-      const window = this.getWindow();
-      if (window) {
-        const bounds = window.getBounds();
-        const { width, height } = screen.getPrimaryDisplay().workArea;
-        const isMaximized = bounds.width >= width && bounds.height >= height;
-        window.webContents.send('window-maximized-change', isMaximized);
-      }
+      this.window?.webContents.send('window-maximized-change', this.isWindowMaximized());
     });
 
     this.window.webContents.setWindowOpenHandler((details) => {
-      shell.openExternal(details.url);
+      if (isSafeExternalUrl(details.url)) {
+        shell.openExternal(details.url);
+      }
       return { action: 'deny' };
+    });
+
+    // The app is a single page; never let it navigate away to other content.
+    this.window.webContents.on('will-navigate', (event, url) => {
+      if (url !== this.window?.webContents.getURL()) {
+        event.preventDefault();
+      }
     });
   }
 
@@ -157,7 +170,6 @@ export class WindowManager {
     this.window.setSkipTaskbar(false);
     this.window.setResizable(true);
     this.window.setFocusable(true);
-    this.window.setAlwaysOnTop(false);
 
     this.window.setBackgroundColor('#ffffff');
     this.window.webContents.send('pre-mode-changed', 'window');
@@ -266,10 +278,8 @@ export class WindowManager {
       }
     } else {
       this.windowedBounds = this.window.getBounds();
-      const { width, height } = screen.getPrimaryDisplay().workArea;
-      this.window.setBounds({
-        x: 0, y: 0, width, height,
-      });
+      // Maximize on the monitor the window is on, not always the primary one.
+      this.window.setBounds(this.getCurrentWorkArea());
       this.window.webContents.send('window-maximized-change', true);
     }
   }
@@ -277,8 +287,13 @@ export class WindowManager {
   isWindowMaximized(): boolean {
     if (!this.window) return false;
     const bounds = this.window.getBounds();
-    const { width, height } = screen.getPrimaryDisplay().workArea;
+    const { width, height } = this.getCurrentWorkArea();
     return bounds.width >= width && bounds.height >= height;
+  }
+
+  private getCurrentWorkArea(): Electron.Rectangle {
+    if (!this.window) return screen.getPrimaryDisplay().workArea;
+    return screen.getDisplayMatching(this.window.getBounds()).workArea;
   }
 
   updateComponentHover(componentId: string, isHovering: boolean): void {

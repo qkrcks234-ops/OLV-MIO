@@ -4,14 +4,13 @@
 import { memo, useRef, useEffect } from "react";
 import { useLive2DConfig } from "@/context/live2d-config-context";
 import { useIpcHandlers } from "@/hooks/utils/use-ipc-handlers";
-import { useInterrupt } from "@/hooks/utils/use-interrupt";
-import { useAudioTask } from "@/hooks/utils/use-audio-task";
 import { useLive2DModel } from "@/hooks/canvas/use-live2d-model";
 import { useLive2DResize } from "@/hooks/canvas/use-live2d-resize";
 import { useAiState, AiStateEnum } from "@/context/ai-state-context";
 import { useLive2DExpression } from "@/hooks/canvas/use-live2d-expression";
 import { useForceIgnoreMouse } from "@/hooks/utils/use-force-ignore-mouse";
 import { useMode } from "@/context/mode-context";
+import { logger } from '@/utils/logger';
 
 interface Live2DProps {
   showSidebar?: boolean;
@@ -40,10 +39,8 @@ export const Live2D = memo(
       canvasRef,
     });
 
-    // Setup hooks
+    // IPC listeners (mic toggle, interrupt, etc.)
     useIpcHandlers();
-    useInterrupt();
-    useAudioTask();
 
     // Reset expression to default when AI state becomes idle
     useEffect(() => {
@@ -68,12 +65,12 @@ export const Live2D = memo(
 
     //   // Expose the function to the window object
     //   (window as any).testSetExpression = testSetExpression;
-    //   console.log('[Debug] testSetExpression function exposed to window.');
+    //   logger.log('[Debug] testSetExpression function exposed to window.');
 
     //   // Cleanup function to remove the function from window when the component unmounts
     //   return () => {
     //     delete (window as any).testSetExpression;
-    //     console.log('[Debug] testSetExpression function removed from window.');
+    //     logger.log('[Debug] testSetExpression function removed from window.');
     //   };
     // }, [setExpression]);
 
@@ -87,7 +84,7 @@ export const Live2D = memo(
       }
 
       e.preventDefault();
-      console.log(
+      logger.log(
         "[ContextMenu] (Pet Mode) Right-click detected, requesting menu...",
       );
       window.api?.showContextMenu?.();
@@ -127,4 +124,3 @@ export const Live2D = memo(
 
 Live2D.displayName = "Live2D";
 
-export { useInterrupt, useAudioTask };

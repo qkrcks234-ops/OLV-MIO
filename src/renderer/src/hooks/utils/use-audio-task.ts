@@ -1,6 +1,4 @@
-/* eslint-disable func-names */
 /* eslint-disable no-underscore-dangle */
-/* eslint-disable @typescript-eslint/ban-ts-comment */
 import { useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAiState } from '@/context/ai-state-context';
@@ -8,16 +6,17 @@ import { useSubtitle } from '@/context/subtitle-context';
 import { useChatHistory } from '@/context/chat-history-context';
 import { audioTaskQueue } from '@/utils/task-queue';
 import { audioManager } from '@/utils/audio-manager';
+import { logger } from '@/utils/logger';
 import { toaster } from '@/components/ui/toaster';
-import { useWebSocket } from '@/context/websocket-context';
-import { DisplayText } from '@/services/websocket-service';
+import { wsService, DisplayText } from '@/services/websocket-service';
 import { useLive2DExpression } from '@/hooks/canvas/use-live2d-expression';
 import * as LAppDefine from '../../../WebSDK/src/lappdefine';
 
-// Simple type alias for Live2D model
-type Live2DModel = any;
+/** Lip sync sensitivity: measured RMS is multiplied by this and clamped to LIP_SYNC_MAX_RMS. */
+const LIP_SYNC_SCALE = 2.0;
+const LIP_SYNC_MAX_RMS = 2.0;
 
-interface AudioTaskOptions {
+export interface AudioTaskOptions {
   audioBase64: string
   volumes: number[]
   sliceLength: number
@@ -27,243 +26,178 @@ interface AudioTaskOptions {
   forwarded?: boolean
 }
 
+function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
 /**
- * Custom hook for handling audio playback tasks with Live2D lip sync
+ * Stop current audio playback and lip sync.
+ * Plain function (not a hook) so callers don't need to mount useAudioTask just to stop audio.
+ */
+export const stopCurrentAudioAndLipSync = (): void => {
+  audioManager.stopCurrentAudioAndLipSync();
+};
+
+/**
+ * Queues audio playback tasks with Live2D lip sync.
  */
 export const useAudioTask = () => {
   const { t } = useTranslation();
-  const { aiState, backendSynthComplete, setBackendSynthComplete } = useAiState();
+  const { getAiState } = useAiState();
   const { setSubtitleText } = useSubtitle();
   const { appendResponse, appendAIMessage } = useChatHistory();
-  const { sendMessage } = useWebSocket();
   const { setExpression } = useLive2DExpression();
 
-  // State refs to avoid stale closures
-  const stateRef = useRef({
-    aiState,
-    setSubtitleText,
-    appendResponse,
-    appendAIMessage,
-  });
+  // Latest callbacks, read when a queued task actually runs.
+  const depsRef = useRef({ setSubtitleText, appendResponse, appendAIMessage, setExpression, t });
+  depsRef.current = { setSubtitleText, appendResponse, appendAIMessage, setExpression, t };
 
-  // Note: currentAudioRef and currentModelRef are now managed by the global audioManager
+  const handleAudioPlayback = useCallback((options: AudioTaskOptions): Promise<void> => new Promise((resolve) => {
+    const deps = depsRef.current;
 
-  stateRef.current = {
-    aiState,
-    setSubtitleText,
-    appendResponse,
-    appendAIMessage,
-  };
-
-  /**
-   * Stop current audio playback and lip sync (delegates to global audioManager)
-   */
-  const stopCurrentAudioAndLipSync = useCallback(() => {
-    audioManager.stopCurrentAudioAndLipSync();
-  }, []);
-
-  /**
-   * Handle audio playback with Live2D lip sync
-   */
-  const handleAudioPlayback = (options: AudioTaskOptions): Promise<void> => new Promise((resolve) => {
-    const {
-      aiState: currentAiState,
-      setSubtitleText: updateSubtitle,
-      appendResponse: appendText,
-      appendAIMessage: appendAI,
-    } = stateRef.current;
-
-    // Skip if already interrupted
-    if (currentAiState === 'interrupted') {
-      console.warn('Audio playback blocked by interruption state.');
+    if (getAiState() === 'interrupted') {
+      logger.warn('Audio playback blocked by interruption state.');
       resolve();
       return;
     }
 
     const { audioBase64, displayText, expressions, forwarded } = options;
 
-    // Update display text
     if (displayText) {
-      appendText(displayText.text);
-      appendAI(displayText.text, displayText.name, displayText.avatar);
+      deps.appendResponse(displayText.text);
+      deps.appendAIMessage(displayText.text, displayText.name, displayText.avatar);
       if (audioBase64) {
-        updateSubtitle(displayText.text);
+        deps.setSubtitleText(displayText.text);
       }
       if (!forwarded) {
-        sendMessage({
-          type: "audio-play-start",
+        wsService.sendMessage({
+          type: 'audio-play-start',
           display_text: displayText,
           forwarded: true,
         });
       }
     }
 
+    if (!audioBase64) {
+      resolve();
+      return;
+    }
+
+    let objectUrl: string | null = null;
     try {
-      // Process audio if available
-      if (audioBase64) {
-        const audioDataUrl = `data:audio/wav;base64,${audioBase64}`;
-
-        // Get Live2D manager and model
-        const live2dManager = (window as any).getLive2DManager?.();
-        if (!live2dManager) {
-          console.error('Live2D manager not found');
-          resolve();
-          return;
-        }
-
-        const model = live2dManager.getModel(0);
-        if (!model) {
-          console.error('Live2D model not found at index 0');
-          resolve();
-          return;
-        }
-        console.log('Found model for audio playback');
-
-        if (!model._wavFileHandler) {
-          console.warn('Model does not have _wavFileHandler for lip sync');
-        } else {
-          console.log('Model has _wavFileHandler available');
-        }
-
-        // Set expression if available
-        const lappAdapter = (window as any).getLAppAdapter?.();
-        if (lappAdapter && expressions?.[0] !== undefined) {
-          setExpression(
-            expressions[0],
-            lappAdapter,
-            `Set expression to: ${expressions[0]}`,
-          );
-        }
-
-        // Start talk motion
-        if (LAppDefine && LAppDefine.PriorityNormal) {
-          console.log("Starting random 'Talk' motion");
-          model.startRandomMotion(
-            "Talk",
-            LAppDefine.PriorityNormal,
-          );
-        } else {
-          console.warn("LAppDefine.PriorityNormal not found - cannot start talk motion");
-        }
-
-        // Setup audio element
-        const audio = new Audio(audioDataUrl);
-        
-        // Register with global audio manager IMMEDIATELY after creating audio
-        audioManager.setCurrentAudio(audio, model);
-        let isFinished = false;
-
-        const cleanup = () => {
-          audioManager.clearCurrentAudio(audio);
-          if (!isFinished) {
-            isFinished = true;
-            resolve();
-          }
-        };
-
-        // Enhance lip sync sensitivity
-        const lipSyncScale = 2.0;
-
-        audio.addEventListener('canplaythrough', () => {
-          // Check for interruption before playback
-          if (stateRef.current.aiState === 'interrupted' || !audioManager.hasCurrentAudio()) {
-            console.warn('Audio playback cancelled due to interruption or audio was stopped');
-            cleanup();
-            return;
-          }
-
-          console.log('Starting audio playback with lip sync');
-          audio.play().catch((err) => {
-            console.error("Audio play error:", err);
-            cleanup();
-          });
-
-          // Setup lip sync
-          if (model._wavFileHandler) {
-            if (!model._wavFileHandler._initialized) {
-              console.log('Applying enhanced lip sync');
-              model._wavFileHandler._initialized = true;
-
-              const originalUpdate = model._wavFileHandler.update.bind(model._wavFileHandler);
-              model._wavFileHandler.update = function (deltaTimeSeconds: number) {
-                const result = originalUpdate(deltaTimeSeconds);
-                // @ts-ignore
-                this._lastRms = Math.min(2.0, this._lastRms * lipSyncScale);
-                return result;
-              };
-            }
-
-            if (audioManager.hasCurrentAudio()) {
-              model._wavFileHandler.start(audioDataUrl);
-            } else {
-              console.warn('WavFileHandler start skipped - audio was stopped');
-            }
-          }
-        });
-
-        audio.addEventListener('ended', () => {
-          console.log("Audio playback completed");
-          cleanup();
-        });
-
-        audio.addEventListener('error', (error) => {
-          console.error("Audio playback error:", error);
-          cleanup();
-        });
-
-        audio.load();
-      } else {
+      const model = (window as any).getLive2DManager?.()?.getModel(0);
+      if (!model) {
+        console.error('Live2D model not found at index 0');
         resolve();
+        return;
       }
+
+      const lappAdapter = (window as any).getLAppAdapter?.();
+      if (lappAdapter && expressions?.[0] !== undefined) {
+        deps.setExpression(expressions[0], lappAdapter);
+      }
+
+      model.startRandomMotion('Talk', LAppDefine.PriorityNormal);
+
+      // Decode base64 once; the same bytes feed both the <audio> element and the lip sync analyser.
+      const wavBytes = base64ToArrayBuffer(audioBase64);
+      objectUrl = URL.createObjectURL(new Blob([wavBytes], { type: 'audio/wav' }));
+      const audio = new Audio(objectUrl);
+
+      audioManager.setCurrentAudio(audio, model);
+      let isFinished = false;
+
+      const cleanup = () => {
+        audioManager.clearCurrentAudio(audio);
+        if (objectUrl) {
+          URL.revokeObjectURL(objectUrl);
+          objectUrl = null;
+        }
+        if (!isFinished) {
+          isFinished = true;
+          resolve();
+        }
+      };
+
+      audio.addEventListener('canplaythrough', () => {
+        if (getAiState() === 'interrupted' || !audioManager.isCurrentAudio(audio)) {
+          logger.warn('Audio playback cancelled due to interruption or audio was stopped');
+          cleanup();
+          return;
+        }
+
+        audio.play().catch((err) => {
+          console.error('Audio play error:', err);
+          cleanup();
+        });
+
+        const wavHandler = model._wavFileHandler;
+        if (wavHandler) {
+          wavHandler.setRmsScale?.(LIP_SYNC_SCALE, LIP_SYNC_MAX_RMS);
+          wavHandler.start(wavBytes);
+        }
+      }, { once: true });
+
+      audio.addEventListener('ended', cleanup);
+      audio.addEventListener('abort', cleanup);
+      audio.addEventListener('error', (error) => {
+        // Also fires when audioManager stops playback by clearing src.
+        if (audioManager.isCurrentAudio(audio)) {
+          console.error('Audio playback error:', error);
+        }
+        cleanup();
+      });
+
+      audio.load();
     } catch (error) {
       console.error('Audio playback setup error:', error);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
       toaster.create({
-        title: `${t('error.audioPlayback')}: ${error}`,
-        type: "error",
+        title: `${deps.t('error.audioPlayback')}: ${error}`,
+        type: 'error',
         duration: 2000,
       });
       resolve();
     }
-  });
+  }), [getAiState]);
 
-  // Handle backend synthesis completion
-  useEffect(() => {
-    let isMounted = true;
-
-    const handleComplete = async () => {
-      await audioTaskQueue.waitForCompletion();
-      if (isMounted && backendSynthComplete) {
-        stopCurrentAudioAndLipSync();
-        sendMessage({ type: "frontend-playback-complete" });
-        setBackendSynthComplete(false);
-      }
-    };
-
-    handleComplete();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [backendSynthComplete, sendMessage, setBackendSynthComplete, stopCurrentAudioAndLipSync]);
-
-  /**
-   * Add a new audio task to the queue
-   */
-  const addAudioTask = async (options: AudioTaskOptions) => {
-    const { aiState: currentState } = stateRef.current;
-
-    if (currentState === 'interrupted') {
-      console.log('Skipping audio task due to interrupted state');
+  const addAudioTask = useCallback((options: AudioTaskOptions) => {
+    if (getAiState() === 'interrupted') {
+      logger.log('Skipping audio task due to interrupted state');
       return;
     }
-
-    console.log(`Adding audio task ${options.displayText?.text} to queue`);
     audioTaskQueue.addTask(() => handleAudioPlayback(options));
-  };
+  }, [getAiState, handleAudioPlayback]);
 
-  return {
-    addAudioTask,
-    appendResponse,
-    stopCurrentAudioAndLipSync,
-  };
+  return { addAudioTask, stopCurrentAudioAndLipSync };
+};
+
+/**
+ * Tells the backend when the frontend has finished playing everything it synthesized.
+ * Mount exactly once (in WebSocketHandler); mounting it more than once sends duplicate
+ * "frontend-playback-complete" messages.
+ */
+export const useAudioPlaybackCompletion = () => {
+  const { backendSynthComplete, setBackendSynthComplete } = useAiState();
+
+  useEffect(() => {
+    if (!backendSynthComplete) return undefined;
+    let cancelled = false;
+
+    audioTaskQueue.waitForCompletion().then(() => {
+      if (cancelled) return;
+      stopCurrentAudioAndLipSync();
+      wsService.sendMessage({ type: 'frontend-playback-complete' });
+      setBackendSynthComplete(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [backendSynthComplete, setBackendSynthComplete]);
 };

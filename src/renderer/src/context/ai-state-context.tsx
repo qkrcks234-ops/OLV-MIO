@@ -55,6 +55,8 @@ export type AiState = `${AiStateEnum}`;
  */
 interface AiStateContextType {
   aiState: AiState;
+  /** Latest state, safe to call from callbacks that outlive a render. */
+  getAiState: () => AiState;
   setAiState: {
     (state: AiState): void;
     (updater: (currentState: AiState) => AiState): void;
@@ -86,34 +88,45 @@ export const AiStateContext = createContext<AiStateContextType | null>(null);
 export function AiStateProvider({ children }: { children: ReactNode }) {
   const [aiState, setAiStateInternal] = useState<AiState>(initialState);
   const [backendSynthComplete, setBackendSynthComplete] = useState(false);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Always holds the latest state, including updates not yet rendered,
+  // so functional updates and non-React callers (WebSocket, audio queue) never read a stale value.
+  const aiStateRef = useRef<AiState>(initialState);
+
+  const applyState = useCallback((state: AiState) => {
+    aiStateRef.current = state;
+    setAiStateInternal(state);
+  }, []);
+
+  const getAiState = useCallback(() => aiStateRef.current, []);
 
   const setAiState = useCallback((newState: AiState | ((currentState: AiState) => AiState)) => {
+    const current = aiStateRef.current;
     const nextState = typeof newState === 'function'
-      ? (newState as (currentState: AiState) => AiState)(aiState)
+      ? (newState as (currentState: AiState) => AiState)(current)
       : newState;
 
     if (nextState === AiStateEnum.WAITING) {
-      if (aiState !== AiStateEnum.THINKING_SPEAKING) {
-        setAiStateInternal(nextState);
+      if (current !== AiStateEnum.THINKING_SPEAKING) {
+        applyState(nextState);
 
         if (timerRef.current) {
           clearTimeout(timerRef.current);
         }
 
         timerRef.current = setTimeout(() => {
-          setAiStateInternal(AiStateEnum.IDLE);
+          applyState(AiStateEnum.IDLE);
           timerRef.current = null;
         }, 2000);
       }
     } else {
-      setAiStateInternal(nextState);
+      applyState(nextState);
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
     }
-  }, [aiState]);
+  }, [applyState]);
 
   // Memoized state checks
   const stateChecks = useMemo(
@@ -143,13 +156,14 @@ export function AiStateProvider({ children }: { children: ReactNode }) {
   const contextValue = useMemo(
     () => ({
       aiState,
+      getAiState,
       setAiState,
       backendSynthComplete,
       setBackendSynthComplete,
       ...stateChecks,
       resetState,
     }),
-    [aiState, setAiState, backendSynthComplete, stateChecks, resetState],
+    [aiState, getAiState, setAiState, backendSynthComplete, stateChecks, resetState],
   );
 
   return (

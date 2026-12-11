@@ -1,75 +1,79 @@
 /* eslint-disable no-promise-executor-return */
-/* eslint-disable arrow-parens */
+type Task = () => Promise<void>;
+
+/**
+ * Runs async tasks strictly one at a time, with a pause between tasks.
+ *
+ * clearQueue() starts a new "generation": a task from an older generation that
+ * is still settling is ignored when it finishes, so it can never reset the
+ * running flag or start the next task while a newer task is running.
+ */
 export class TaskQueue {
-  private queue: (() => Promise<void>)[] = [];
+  private queue: Task[] = [];
 
   private running = false;
 
-  private taskInterval: number;
+  private generation = 0;
 
-  private pendingComplete = false;
+  private idleWaiters: Array<() => void> = [];
 
-  private activeTasks = new Set<Promise<void>>();
+  constructor(private readonly taskIntervalMs = 3000) {}
 
-  constructor(taskIntervalMs = 3000) {
-    this.taskInterval = taskIntervalMs;
-  }
-
-  addTask(task: () => Promise<void>) {
+  addTask(task: Task): void {
     this.queue.push(task);
-    this.runNextTask();
+    void this.runNextTask();
   }
 
-  clearQueue() {
+  clearQueue(): void {
     this.queue = [];
-    this.activeTasks.clear();
+    this.generation += 1;
     this.running = false;
+    this.notifyIfIdle();
   }
 
-  private async runNextTask() {
-    if (this.running || this.queue.length === 0) {
-      if (this.queue.length === 0 && this.activeTasks.size === 0 && this.pendingComplete) {
-        this.pendingComplete = false;
-        await new Promise(resolve => setTimeout(resolve, this.taskInterval));
-      }
+  hasTask(): boolean {
+    return this.queue.length > 0 || this.running;
+  }
+
+  /** Resolves once the queue is empty and no task is running. */
+  waitForCompletion(): Promise<void> {
+    if (!this.hasTask()) return Promise.resolve();
+    return new Promise((resolve) => this.idleWaiters.push(resolve));
+  }
+
+  private async runNextTask(): Promise<void> {
+    if (this.running) return;
+
+    const task = this.queue.shift();
+    if (!task) {
+      this.notifyIfIdle();
       return;
     }
 
     this.running = true;
-    const task = this.queue.shift();
-    if (task) {
-      const taskPromise = task();
-      this.activeTasks.add(taskPromise);
+    const { generation } = this;
 
-      try {
-        await taskPromise;
-        await new Promise(resolve => setTimeout(resolve, this.taskInterval));
-      } catch (error) {
-        console.error('Task Queue Error', error);
-      } finally {
-        this.activeTasks.delete(taskPromise);
-        this.running = false;
-        this.runNextTask();
+    try {
+      await task();
+      if (this.taskIntervalMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.taskIntervalMs));
       }
+    } catch (error) {
+      console.error('Task Queue Error', error);
     }
+
+    // The queue was cleared while this task ran; a newer generation owns it now.
+    if (generation !== this.generation) return;
+
+    this.running = false;
+    void this.runNextTask();
   }
 
-  public hasTask(): boolean {
-    return this.queue.length > 0 || this.activeTasks.size > 0 || this.running;
-  }
-
-  public waitForCompletion(): Promise<void> {
-    this.pendingComplete = true;
-    return new Promise((resolve) => {
-      const check = () => {
-        if (!this.hasTask()) {
-          resolve();
-        } else {
-          setTimeout(check, 100);
-        }
-      };
-      check();
-    });
+  private notifyIfIdle(): void {
+    if (this.hasTask() || this.idleWaiters.length === 0) return;
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    waiters.forEach((resolve) => resolve());
   }
 }
 

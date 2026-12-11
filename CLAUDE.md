@@ -27,7 +27,7 @@ npm run build:web     # Build web version
 ```bash
 npm run lint          # Run ESLint
 npm run lint:fix      # Run ESLint with auto-fix
-npm run typecheck     # Run TypeScript type checking (both node and web)
+npm run typecheck     # Type-check main/preload and renderer (errors in vendored src/renderer/WebSDK are filtered out)
 npm run format        # Format code with Prettier
 ```
 
@@ -88,4 +88,10 @@ The app uses React Context for state management with multiple specialized contex
 - Live2D models are loaded from URLs provided by the backend
 - Audio is streamed as base64-encoded data with volume arrays for lip sync
 - The app uses Chakra UI v3 for the component library
-- ESLint is configured with relaxed rules (many checks disabled in .eslintrc.js)
+- ESLint: eslint:recommended + typescript-eslint + react + react-hooks. `rules-of-hooks` is an error; `exhaustive-deps` warns.
+- IPC: the preload exposes only allowlisted channels (SEND/INVOKE/RECEIVE sets in `src/preload/index.ts`). Add a channel there when adding a new IPC message. `ipcRenderer.on` returns an unsubscribe function; use it for cleanup (removeListener can't match handlers across contextBridge).
+- The window runs with `sandbox: true` and `nodeIntegration: false`: the preload may only import `electron`, and the renderer has no Node APIs.
+- Logging: use `logger` from `@/utils/logger` for debug output (no-op in production); keep `console.error` for real errors. Never log whole WebSocket messages (audio payloads are large base64).
+- AI state: read the live value with `getAiState()` inside callbacks (WebSocket, IPC, audio queue); `aiState` from render can be stale there.
+- Audio: `useAudioTask` only queues playback. Playback-complete reporting (`useAudioPlaybackCompletion`) is mounted once in WebSocketHandler; don't mount it elsewhere.
+- Renderer build settings shared by Electron and web builds live in `vite.shared.ts` (aliases, static lib copy, production CSP).

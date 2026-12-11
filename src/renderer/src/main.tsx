@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { LAppAdapter } from '../WebSDK/src/lappadapter';
+import { logger } from '@/utils/logger';
 import './i18n';
 
 const originalConsoleWarn = console.warn;
@@ -35,7 +36,7 @@ if (typeof window !== 'undefined') {
       const script = document.createElement('script');
       script.src = './libs/live2dcubismcore.js'; // Path to the copied script
       script.onload = () => {
-        console.log('Live2D Cubism Core loaded successfully.');
+        logger.log('Live2D Cubism Core loaded successfully.');
         resolve();
       };
       script.onerror = (error) => {

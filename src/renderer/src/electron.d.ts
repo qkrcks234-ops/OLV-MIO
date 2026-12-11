@@ -1,19 +1,11 @@
-import { IpcRenderer } from 'electron';
+import type { ElectronBridge, PreloadApi } from '../../preload/index';
 
+// Both are undefined when the renderer runs as a plain web page (npm run dev:web / build:web).
 declare global {
   interface Window {
-    // Define the structure of the API exposed by your preload script
-    electron?: {
-      ipcRenderer: IpcRenderer;
-      process: {
-        platform: string;
-      };
-      // Add other methods or properties exposed by preload script if any
-    };
-    // Add other custom window properties if needed
-    api?: unknown; // Keep existing check if needed
+    electron?: ElectronBridge;
+    api?: PreloadApi;
   }
 }
 
-// Export {} is needed to make this a module
 export {};

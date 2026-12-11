@@ -94,7 +94,10 @@ export const DebugTouchLogEnable = false;
 
 // Frameworkから出力するログのレベル設定
 // 设置Framework输出的日志级别
-export const CubismLoggingLevel: LogLevel = LogLevel.LogLevel_Verbose;
+// Verbose Cubism logging only in dev builds.
+export const CubismLoggingLevel: LogLevel = import.meta.env.DEV
+  ? LogLevel.LogLevel_Verbose
+  : LogLevel.LogLevel_Warning;
 
 // デフォルトのレンダーターゲットサイズ
 // 默认的渲染目标大小

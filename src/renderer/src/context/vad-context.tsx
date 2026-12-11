@@ -4,13 +4,14 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MicVAD } from '@ricky0123/vad-web';
-import { useInterrupt } from '@/components/canvas/live2d';
+import { useInterrupt } from '@/hooks/utils/use-interrupt';
 import { audioTaskQueue } from '@/utils/task-queue';
 import { useSendAudio } from '@/hooks/utils/use-send-audio';
 import { SubtitleContext } from './subtitle-context';
 import { AiStateContext, AiState } from './ai-state-context';
 import { useLocalStorage } from '@/hooks/utils/use-local-storage';
 import { toaster } from '@/components/ui/toaster';
+import { logger } from '@/utils/logger';
 
 /**
  * VAD settings configuration interface
@@ -195,7 +196,7 @@ export function VADProvider({ children }: { children: React.ReactNode }) {
    * Handle speech start event (initial detection)
    */
   const handleSpeechStart = useCallback(() => {
-    console.log('Speech started - saving current state');
+    logger.log('Speech started - saving current state');
     // Save current AI state but DON'T change to listening yet
     previousAiStateRef.current = aiStateRef.current;
     isProcessingRef.current = true;
@@ -206,10 +207,10 @@ export function VADProvider({ children }: { children: React.ReactNode }) {
    * Handle real speech start event (confirmed speech)
    */
   const handleSpeechRealStart = useCallback(() => {
-    console.log('Real speech confirmed - checking if need to interrupt');
+    logger.log('Real speech confirmed - checking if need to interrupt');
     // Check if we need to interrupt based on the PREVIOUS state (before speech started)
     if (previousAiStateRef.current === 'thinking-speaking') {
-      console.log('Interrupting AI speech due to user speaking');
+      logger.log('Interrupting AI speech due to user speaking');
       interruptRef.current();
     }
     // Now change to listening state
@@ -230,13 +231,13 @@ export function VADProvider({ children }: { children: React.ReactNode }) {
    */
   const handleSpeechEnd = useCallback((audio: Float32Array) => {
     if (!isProcessingRef.current) return;
-    console.log('Speech ended');
+    logger.log('Speech ended');
     audioTaskQueue.clearQueue();
 
     if (autoStopMicRef.current) {
       stopMic();
     } else {
-      console.log('Auto stop mic is OFF, keeping mic active');
+      logger.log('Auto stop mic is OFF, keeping mic active');
     }
 
     setPreviousTriggeredProbability(0);
@@ -250,7 +251,7 @@ export function VADProvider({ children }: { children: React.ReactNode }) {
    */
   const handleVADMisfire = useCallback(() => {
     if (!isProcessingRef.current) return;
-    console.log('VAD misfire detected');
+    logger.log('VAD misfire detected');
     setPreviousTriggeredProbability(0);
     isProcessingRef.current = false;
 
@@ -301,10 +302,10 @@ export function VADProvider({ children }: { children: React.ReactNode }) {
   const startMic = useCallback(async () => {
     try {
       if (!vadRef.current) {
-        console.log('Initializing VAD');
+        logger.log('Initializing VAD');
         await initVAD();
       } else {
-        console.log('Starting VAD');
+        logger.log('Starting VAD');
         vadRef.current.start();
       }
       setMicOn(true);
@@ -322,15 +323,15 @@ export function VADProvider({ children }: { children: React.ReactNode }) {
    * Stop microphone and VAD processing
    */
   const stopMic = useCallback(() => {
-    console.log('Stopping VAD');
+    logger.log('Stopping VAD');
     if (vadRef.current) {
       vadRef.current.pause();
       vadRef.current.destroy();
       vadRef.current = null;
-      console.log('VAD stopped and destroyed successfully');
+      logger.log('VAD stopped and destroyed successfully');
       setPreviousTriggeredProbability(0);
     } else {
-      console.log('VAD instance not found');
+      logger.log('VAD instance not found');
     }
     setMicOn(false);
     isProcessingRef.current = false;

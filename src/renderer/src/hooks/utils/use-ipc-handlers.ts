@@ -1,5 +1,5 @@
 import { useEffect, useCallback } from "react";
-import { useInterrupt } from "@/components/canvas/live2d";
+import { useInterrupt } from "@/hooks/utils/use-interrupt";
 import { useMicToggle } from "./use-mic-toggle";
 import { useLive2DConfig } from "@/context/live2d-config-context";
 import { useSwitchCharacter } from "@/hooks/utils/use-switch-character";
@@ -42,7 +42,6 @@ export function useIpcHandlers() {
   // Handler for force ignore mouse state changes from main process
   const forceIgnoreMouseChangedHandler = useCallback(
     (_event: Electron.IpcRendererEvent, isForced: boolean) => {
-      console.log("Force ignore mouse changed:", isForced);
       setForceIgnoreMouse(isForced);
     },
     [setForceIgnoreMouse],
@@ -50,45 +49,26 @@ export function useIpcHandlers() {
 
   // Handle toggle force ignore mouse from menu
   const toggleForceIgnoreMouseHandler = useCallback(() => {
-    (window.api as any).toggleForceIgnoreMouse();
+    window.api?.toggleForceIgnoreMouse();
   }, []);
 
   useEffect(() => {
     if (!window.electron?.ipcRenderer) return;
     if (!isPet) return;
 
-    window.electron.ipcRenderer.removeAllListeners("mic-toggle");
-    window.electron.ipcRenderer.removeAllListeners("interrupt");
-    window.electron.ipcRenderer.removeAllListeners("toggle-scroll-to-resize");
-    window.electron.ipcRenderer.removeAllListeners("switch-character");
-    window.electron.ipcRenderer.removeAllListeners("toggle-force-ignore-mouse");
-    window.electron.ipcRenderer.removeAllListeners("force-ignore-mouse-changed");
-
-    window.electron.ipcRenderer.on("mic-toggle", micToggleHandler);
-    window.electron.ipcRenderer.on("interrupt", interruptHandler);
-    window.electron.ipcRenderer.on(
-      "toggle-scroll-to-resize",
-      scrollToResizeHandler,
-    );
-    window.electron.ipcRenderer.on("switch-character", switchCharacterHandler);
-    window.electron.ipcRenderer.on(
-      "toggle-force-ignore-mouse",
-      toggleForceIgnoreMouseHandler,
-    );
-    window.electron.ipcRenderer.on(
-      "force-ignore-mouse-changed",
-      forceIgnoreMouseChangedHandler,
-    );
+    const { ipcRenderer } = window.electron;
+    // Each on() returns its own unsubscribe, so cleanup removes only these handlers.
+    const unsubscribers = [
+      ipcRenderer.on("mic-toggle", micToggleHandler),
+      ipcRenderer.on("interrupt", interruptHandler),
+      ipcRenderer.on("toggle-scroll-to-resize", scrollToResizeHandler),
+      ipcRenderer.on("switch-character", switchCharacterHandler),
+      ipcRenderer.on("toggle-force-ignore-mouse", toggleForceIgnoreMouseHandler),
+      ipcRenderer.on("force-ignore-mouse-changed", forceIgnoreMouseChangedHandler),
+    ];
 
     return () => {
-      window.electron?.ipcRenderer.removeAllListeners("mic-toggle");
-      window.electron?.ipcRenderer.removeAllListeners("interrupt");
-      window.electron?.ipcRenderer.removeAllListeners(
-        "toggle-scroll-to-resize",
-      );
-      window.electron?.ipcRenderer.removeAllListeners("switch-character");
-      window.electron?.ipcRenderer.removeAllListeners("toggle-force-ignore-mouse");
-      window.electron?.ipcRenderer.removeAllListeners("force-ignore-mouse-changed");
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
     };
   }, [
     micToggleHandler,
